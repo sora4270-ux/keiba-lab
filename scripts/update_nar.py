@@ -480,6 +480,49 @@ def observed_feature_shadow(race):
             "missing": ["running_style", "track_condition", "carried_weight"],
             "note": "近走時計差・4角位置、距離・競馬場・騎手・全成績を利用。脚質・馬場・斤量は未取得のため評価対象外。学習済み確率ではない。"}
 
+def contextual_form_shadow(race, baseline, market_p, config):
+    """Prospective accuracy experiment; no tickets or production picks change."""
+    horses = race["horses"]
+    if is_banei_venue(race["venue"]):
+        return {"version": "contextual_form_v1", "status": "excluded_banei"}
+    if len(horses) < 3:
+        return {"version": "contextual_form_v1", "status": "insufficient_field"}
+    recent = race.get("recent_features") or []
+    covered = 0
+    ratings = []
+    for i, horse in enumerate(horses):
+        # Sparse course/distance records shrink toward the horse's own
+        # overall rate rather than an unrelated fixed population mean.
+        overall = shrink_rate(horse.get("overall"))
+        def local_rate(key):
+            return shrink_rate(horse.get(key), prior=overall, strength=12)
+        rating = (.40 * overall + .25 * local_rate("distance")
+                  + .25 * local_rate("venue") + .10 * shrink_rate(horse.get("jockey")))
+        feature = recent[i] if i < len(recent) else None
+        # Recent margin/corner score is centered; sparse runs have less effect.
+        adjustment = 0.
+        if (feature and len(feature) >= 2 and math.isfinite(feature[0])
+                and 0 <= feature[0] <= 1 and 1 <= feature[1] <= 3):
+            adjustment = .8 * (feature[0] - .5) * feature[1] / 3.
+            covered += 1
+        ratings.append(7 * rating + adjustment)
+    if covered * 2 < len(horses):
+        return {"version": "contextual_form_v1", "status": "insufficient_recent",
+                "covered": covered, "horse_count": len(horses)}
+    form = normalized([math.exp(v - max(ratings)) for v in ratings])
+    alpha = config.get("market_form_alpha", config["form_alpha"]) if market_p else config["form_alpha"]
+    form = normalized([v ** alpha for v in form])
+    weight = config["market_weight"] if market_p else 0.
+    candidate = [(1-weight)*p + weight*market_p[i] if market_p else p
+                 for i, p in enumerate(form)]
+    return {"version": "contextual_form_v1", "status": "ready",
+            "covered": covered, "horse_count": len(horses),
+            "market_available": bool(market_p),
+            "probabilities": [{"no": h["no"], "baseline": round(baseline[i], 10),
+                               "candidate": round(candidate[i], 10)}
+                              for i, h in enumerate(horses)]}
+
+
 def trifecta_value_shadow(ordered, trifecta_market, timestamp, market_observed_at=None):
     """Conservative diagnostic only: never rewrite immutable production tickets."""
     result = {"policy": "prelock_trifecta_value_shadow_v1", "status": "skip",
@@ -620,6 +663,7 @@ def forecast(race, timestamp, market=None, calibration=None, trio_market=None, m
                              "market_only_baseline": bool(banei and market_p)},
         "result": None, "settled_at": None, "hits": None
     }
+    output["feature_validation"]["contextual_form"] = contextual_form_shadow(race, probs, market_p, cfg)
     context = prelock_context(race, timestamp)
     if context is not None:
         output["entry_context_at_lock"] = context
@@ -1288,6 +1332,12 @@ def selftest():
                                  "form_training_races": 33, "market_training_races": 0})
     with_recent = {**races[0], "recent_features": [(.8, 3)] * 8}
     trial = forecast(with_recent, now, big_fav)
+    comparison = trial["feature_validation"]["contextual_form"]
+    assert comparison["status"] == "ready"
+    assert abs(sum(r["candidate"] for r in comparison["probabilities"]) - 1) < 1e-8
+    assert abs(sum(r["baseline"] for r in comparison["probabilities"]) - 1) < 1e-8
+    assert forecast(races[0], now, big_fav)["feature_validation"]["contextual_form"]["status"] == "insufficient_recent"
+    assert forecast(dict(with_recent, venue="帯広"), now, big_fav)["feature_validation"]["contextual_form"]["status"] == "excluded_banei"
     assert trial["recent_trio"]["status"] == "ready"
     assert len(trial["recent_trio"]["tickets"]) == len(trial["recent_trio"]["market_tickets"]) == 10
     assert trial["trio_tickets"] == forecast(races[0], now, big_fav)["trio_tickets"]
