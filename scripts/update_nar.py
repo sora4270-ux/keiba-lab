@@ -321,13 +321,14 @@ def learn_parameters(records, now):
     history = history[-400:]
     n = len(history)
 
-    def validated_parameter(rows, candidates, baseline, loss, minimum):
+    def validated_parameter(rows, candidates, baseline, loss, minimum, penalty=None):
         # A small or non-improving validation set leaves the baseline intact.
         if len(rows) < minimum:
             return baseline, None
         split = int(len(rows) * .7)
         train, holdout = rows[:split], rows[split:]
-        candidate = min(candidates, key=lambda v: loss(train, v) + .006 * (v-baseline)**2)
+        regularize = penalty or (lambda v: .006 * (v-baseline)**2)
+        candidate = min(candidates, key=lambda v: loss(train, v) + regularize(v))
         old_loss, new_loss = loss(holdout, baseline), loss(holdout, candidate)
         accepted = candidate != baseline and new_loss < old_loss - .005
         return (candidate if accepted else baseline), {
@@ -358,19 +359,31 @@ def learn_parameters(records, now):
                 continue
             market = market_probabilities([{"no": no} for no in ids], odds)
             if market:
-                prelock.append((normalized([p ** alpha for p in form]), market, winner_pos))
+                prelock.append((form, market, winner_pos))
         except (KeyError, TypeError, ValueError, IndexError, OverflowError):
             continue
 
-    def market_loss(rows, w):
-        return sum(-math.log(max((1-w)*p[i] + w*m[i], 1e-10))
-                   for p, m, i in rows) / len(rows)
+    def market_loss(rows, params):
+        a, w = params
+        total = 0.
+        for form, market, i in rows:
+            p = normalized([v ** a for v in form])
+            total -= math.log(max((1-w)*p[i] + w*market[i], 1e-10))
+        return total / len(rows)
 
-    # Market-only is a comparison candidate, not an automatic promotion.
-    weight, market_validation = validated_parameter(
-        prelock, [.5, .6, .7, .8, .9, 1.], .8, market_loss, 100)
-    podium = calibration_for_podium([r for _, r, _, _, _ in history], now, alpha)
-    return {"form_alpha": alpha, "market_weight": weight, **podium,
+    # Fit the market-specific form temperature and weight jointly on the
+    # earlier subset. Do not reuse the form-only holdout choice here.
+    market_params, market_validation = validated_parameter(
+        prelock, list(itertools.product([.5, .75, 1., 1.25, 1.5, 2.],
+                                       [.5, .6, .7, .8, .9, 1.])),
+        (1., .8), market_loss, 100,
+        penalty=lambda v: .006*(v[0]-1.)**2 + .01*(v[1]-.8)**2)
+    market_alpha, weight = market_params
+    if market_validation:
+        market_validation["candidate"] = list(market_validation["candidate"])
+    podium = calibration_for_podium([r for _, r, _, _, _ in history], now, market_alpha)
+    return {"form_alpha": alpha, "market_form_alpha": market_alpha,
+            "market_weight": weight, **podium,
             "form_training_races": n, "market_training_races": len(prelock),
             "calibration_policy": "conventional_temporal_holdout_v1",
             "form_validation": form_validation, "market_validation": market_validation}
@@ -520,8 +533,9 @@ def forecast(race, timestamp, market=None, calibration=None, trio_market=None, m
     cfg = calibration or {"form_alpha": 1., "market_weight": .8,
                           "form_training_races": 0, "market_training_races": 0}
     original_form = form_probabilities(race)
-    form = normalized([p ** cfg["form_alpha"] for p in original_form])
     market_p = market_probabilities(horses, market)
+    form_alpha = cfg.get("market_form_alpha", cfg["form_alpha"]) if market_p else cfg["form_alpha"]
+    form = normalized([p ** form_alpha for p in original_form])
     w = cfg["market_weight"] if market_p else 0.
     # Banei uses a different racing mechanism; use a separate, market-only
     # provisional baseline when complete pre-race quotes exist. Never treat
@@ -587,7 +601,7 @@ def forecast(race, timestamp, market=None, calibration=None, trio_market=None, m
         "locked_at": timestamp.isoformat(timespec="seconds"),
         "cutoff_at": deadline.isoformat(timespec="minutes"),
         "model": ("banei_market_only_provisional_v1" if market_p else "banei_unvalidated_form_fallback_v1") if banei else ("form_market_v5_adaptive" if market_p else "form_v5_adaptive_no_odds"),
-        "calibration": {k: cfg.get(k) for k in ("form_alpha", "market_weight",
+        "calibration": {k: (form_alpha if k == "form_alpha" else cfg.get(k)) for k in ("form_alpha", "market_form_alpha", "market_weight",
                   "form_training_races", "market_training_races", "calibration_policy",
                   "form_validation", "market_validation", "place_market_weight",
                   "show_market_weight", "podium_training_races", "trio_market_calibration")},
