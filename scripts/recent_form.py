@@ -96,7 +96,8 @@ def history_runs(tables, history, details=None):
             if details is not None:
                 details.setdefault(ident, {})[race] = {"score": score, "distance": distance,
                     "condition": condition, "early_position": early.get(no), "weight_kg": weight,
-                    "rank": rank}
+                    "rank": rank, "finish_percentile": (1 - (rank-1)/(len(finish)-1))
+                    if len(finish) > 1 and 1 <= rank <= len(finish) else None}
 
 
 def features_on(history, target):
@@ -121,14 +122,14 @@ def recent_adjustment(weights, field_features):
     return [p/total for p in adjusted]
 
 
-def extended_features_on(details, target):
-    """Five latest prior-day conventional races; raw missing values stay null."""
+def extended_features_on(details, target, banei=False):
+    """Five latest prior-day races in one discipline; missing values stay null."""
     cutoff = target.replace("-", "")
     earliest = (dt.date.fromisoformat(target)-dt.timedelta(days=LOOKBACK_DAYS)).strftime("%Y%m%d")
     output = {}
     for horse, runs in details.items():
         keys = sorted((r for r in runs if earliest <= r[1] < cutoff
-                       and "帯広" not in r[0] and "ばんえい" not in r[0]),
+                       and ("帯広" in r[0] or "ばんえい" in r[0]) == banei),
                       key=lambda r: (r[1], int(r[2]), r[0]), reverse=True)[:5]
         if not keys:
             continue
