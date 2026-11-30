@@ -49,6 +49,8 @@ for date, rows in sorted(groups.items()):
         add("baseline",row.get("trio_tickets"),row)
         add("box",row.get("trio_box_tickets"),row)
         add("saved_value",(row.get("trio_value") or {}).get("tickets"),row)
+        candidates = (row.get("trio_value") or {}).get("evaluated", [])
+        add("longshot_replay",[x["ticket"] for x in candidates if (x.get("official_trio_odds") or 0)>=50 and (x.get("model_return_multiple") or 0)>=1.25][:3],row)
         market = {h["no"]:h.get("popularity") for h in (row.get("market_at_lock") or {}).get("horses",[]) if isinstance(h.get("popularity"),int)}
         rank = [h["no"] for h in row.get("ranking",[])]
         axes = [n for n in rank if market.get(n,999)<=5]
