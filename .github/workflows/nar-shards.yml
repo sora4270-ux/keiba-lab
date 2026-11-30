@@ -1,0 +1,29 @@
+name: NAR archive shards
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - scripts/export_nar_shards.py
+      - .github/workflows/nar-shards.yml
+  schedule:
+    - cron: '20 22 * * *'
+permissions:
+  contents: write
+concurrency:
+  group: nar-shards
+  cancel-in-progress: false
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/export_nar_shards.py
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/auto/nar_shards
+          if ! git diff --cached --quiet; then
+            git commit -m "Export NAR race archive shards"
+            git pull --rebase
+            git push
+          fi
