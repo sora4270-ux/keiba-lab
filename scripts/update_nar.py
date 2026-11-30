@@ -37,11 +37,11 @@ MAX_DOWNLOAD = 30 * 1024 * 1024
 MAX_FILE = 20 * 1024 * 1024
 TRACK_FIELDS = ("競馬場", "日付", "レース番号")
 BET_TYPES = ("win", "quinella", "exacta", "trio", "trifecta")
-FORECAST_LOCK_BEFORE_START = dt.timedelta(minutes=15)
+FORECAST_LOCK_BEFORE_START = dt.timedelta(minutes=5)
 MAX_FORECAST_ODDS_AGE = dt.timedelta(minutes=15)
 # Publish provisional forecasts as soon as the official entries arrive.
 # A later scheduled run seals the most recent pre-cutoff snapshot; if GitHub
-# Actions is delayed, no data observed after T-15 is used to change its picks.
+# Actions is delayed, no data observed after T-5 is used to change its picks.
 
 
 def as_int(value):
@@ -333,7 +333,7 @@ def learn_parameters(records, now):
             start = dt.datetime.fromisoformat(record["start_at"])
             if not all(x.utcoffset() is not None for x in (settled, locked, predicted, cutoff, start)):
                 continue
-            if not (predicted <= locked < cutoff == start - FORECAST_LOCK_BEFORE_START
+            if not (predicted <= locked < cutoff and start - cutoff in (dt.timedelta(minutes=15), FORECAST_LOCK_BEFORE_START)
                     and start <= settled < now):
                 continue
             rows = record["ranking"]
@@ -721,7 +721,7 @@ def is_banei_venue(venue):
 def forecast(race, timestamp, market=None, calibration=None, trio_market=None, market_observed_at=None, trifecta_market=None, trifecta_observed_at=None):
     deadline = race["start"] - FORECAST_LOCK_BEFORE_START
     if timestamp >= deadline:
-        raise ValueError("発走15分前以降のレースの予想は新規作成しません")
+        raise ValueError("発走5分前以降のレースの予想は新規作成しません")
     horses = race["horses"]
     cfg = calibration or {"form_alpha": 1., "market_weight": .8,
                           "form_training_races": 0, "market_training_races": 0}
@@ -1095,7 +1095,7 @@ def update_data(races, now, previous, paybacks=None, odds_index=None, trio_index
     trio_index = trio_index or {}
     trifecta_index = trifecta_index or {}
 
-    # Seal a snapshot that was computed before T-15, even if this scheduled
+    # Seal a snapshot that was computed before T-5, even if this scheduled
     # workflow was delayed or today's official CSV no longer lists that race.
     # Never recompute a snapshot after the deadline or use race results in it.
     for ident, draft in list(drafts.items()):
@@ -1103,7 +1103,7 @@ def update_data(races, now, previous, paybacks=None, odds_index=None, trio_index
             cutoff = dt.datetime.fromisoformat(draft["cutoff_at"])
             predicted = dt.datetime.fromisoformat(draft["predicted_at"])
             start_at = dt.datetime.fromisoformat(draft["start_at"])
-            valid = (predicted < cutoff == start_at - FORECAST_LOCK_BEFORE_START
+            valid = (predicted < cutoff and start_at - cutoff in (dt.timedelta(minutes=15), FORECAST_LOCK_BEFORE_START)
                      and predicted < now and len(draft.get("top3", [])) == 3)
         except (KeyError, TypeError, ValueError):
             valid = False
@@ -1130,7 +1130,7 @@ def update_data(races, now, previous, paybacks=None, odds_index=None, trio_index
         if ident not in entries:
             if now < deadline and not any(h["rank"] in (1, 2, 3) for h in race["horses"]):
                 # Publish a preliminary prediction early, keep updating it
-                # with only data available strictly before the T-15 cutoff.
+                # with only data available strictly before the T-5 cutoff.
                 prior = drafts.get(ident)
                 official_trios = trio_index.get(market_key, {})
                 prior_market = (prior or {}).get("market_at_lock") or {}
@@ -1211,7 +1211,7 @@ def update_data(races, now, previous, paybacks=None, odds_index=None, trio_index
     predictions = sorted(entries.values(), key=lambda x: (x["date"], x["start_at"]), reverse=True)
     # Keep draft storage bounded, but not at the expense of upcoming races.
     previews = sorted(drafts.values(), key=lambda x: (x["date"], x["start_at"]), reverse=True)[:500]
-    method = "本命は勝率、相手は3着内確率で選び、三連複は上位5頭BOX。三連単は従来の可変点数で、全頭の単勝オッズがある場合は全出走馬から着順の推定確率順に選びます。v5検証用に5〜7頭と公式3連複オッズを比較し見送りを含む別枠の参考買い目を保存。発走15分前まで更新、既存の予想・買い目を変更しません。"
+    method = "本命は勝率、相手は3着内確率で選び、三連複は上位5頭BOX。三連単は従来の可変点数で、全頭の単勝オッズがある場合は全出走馬から着順の推定確率順に選びます。v5検証用に5〜7頭と公式3連複オッズを比較し見送りを含む別枠の参考買い目を保存。発走5分前まで更新、既存の予想・買い目を変更しません。"
     model_changed = previous.get("method") != method or previous.get("learning") != calibration
     drafts_changed = previews != previous.get("drafts", [])
     return {
@@ -1363,16 +1363,16 @@ def selftest():
     assert latest["predicted_at"] == now.isoformat(timespec="seconds")
     assert latest["created_at"] == preview["created_at"]
     assert "locked_at" not in latest
-    assert forecast(races[0], races[0]["start"] - dt.timedelta(minutes=16))["top3"]
-    for delta in (dt.timedelta(minutes=15), dt.timedelta(minutes=14)):
+    assert forecast(races[0], races[0]["start"] - dt.timedelta(minutes=6))["top3"]
+    for delta in (dt.timedelta(minutes=5), dt.timedelta(minutes=4)):
         try:
             forecast(races[0], races[0]["start"] - delta)
         except ValueError:
             pass
         else:
-            raise AssertionError("15分前以降の予想作成が許可されました")
+            raise AssertionError("5分前以降の予想作成が許可されました")
     cutoff = races[0]["start"] - FORECAST_LOCK_BEFORE_START
-    # If the scheduled action runs after T-15, it must ONLY seal the
+    # If the scheduled action runs after T-5, it must ONLY seal the
     # pre-existing early snapshot; no new or result-derived picks.
     locked, added, settled_count, payout_count = update_data(
         races, cutoff + dt.timedelta(minutes=2), draft_updated)
@@ -1482,7 +1482,7 @@ def selftest():
     assert len(forecast(races[0], now)["trio_tickets"]) == 10
     assert forecast(races[0], now)["trio_value"]["status"] == "no_official_trio_odds"
     assert len(forecast(races[0], now)["trio_value"]["tickets"]) == 0
-    # Regression: a live draft must expose official popularity/odds before T-15.
+    # Regression: a live draft must expose official popularity/odds before T-5.
     # Sealing the draft must retain the same quote and original predictions.
     upcoming = {**races[0],
                 "horses": [{**h, "rank": None} for h in races[0]["horses"]]}
@@ -1624,7 +1624,7 @@ def selftest():
         validation["candidate_log_loss"] < validation["baseline_log_loss"] - .005)
     print("PASS: pre-lock odds, history-only calibration and immutable predictions")
     print("PASS: official NAR single-win odds, popularity and frozen ranking")
-    print("PASS: early provisional forecasts, T-15 cutoff, late safe finalization, frozen picks and results")
+    print("PASS: early provisional forecasts, T-5 cutoff, late safe finalization, frozen picks and results")
 
 
 def verify_history_preserved(previous, updated):
@@ -1702,7 +1702,7 @@ def main():
     phases = {}
     phase_start = started
     # Capture the clock AFTER network fetches, so a slow ZIP download cannot
-    # produce forecasts timestamped before the T-15 cutoff retroactively.
+    # produce forecasts timestamped before the T-5 cutoff retroactively.
     source_bytes = fetch_daily_zip()
     entry_observed_at = dt.datetime.now(JST)
     tables = load_zip_tables(source_bytes)
