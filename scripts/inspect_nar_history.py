@@ -93,7 +93,7 @@ def daily_audit(data):
     }
 
 
-def contextual_accuracy(data):
+def contextual_accuracy(data, field="contextual_form", version="contextual_form_v1"):
     """Compare the two frozen probability vectors on exactly the same races."""
     from collections import Counter
     counts = Counter(r.get("id") for r in data["races"] if isinstance(r, dict))
@@ -104,8 +104,8 @@ def contextual_accuracy(data):
             if counts[r["id"]] != 1 or r.get("result_alternatives"):
                 skipped["duplicate_or_dead_heat"] += 1
                 continue
-            s = r["feature_validation"]["contextual_form"]
-            if s["version"] != "contextual_form_v1" or s["status"] != "ready":
+            s = r["feature_validation"][field]
+            if s["version"] != version or s["status"] != "ready":
                 skipped["not_ready"] += 1
                 continue
             start, cutoff, predicted, locked, settled = [
@@ -173,4 +173,6 @@ if __name__ == "__main__":
         data = json.loads(PATH.read_text(encoding="utf-8"))
         meta["daily_audit"] = daily_audit(data)
         meta["contextual_accuracy"] = contextual_accuracy(data)
+        meta["five_run_accuracy"] = contextual_accuracy(data, "extended_context", "flat_five_run_v1")
+        meta["banei_accuracy"] = contextual_accuracy(data, "extended_context", "banei_prior_finish_v1")
     print(json.dumps(meta, ensure_ascii=False))
