@@ -146,9 +146,9 @@ jobs:
               echo "::warning::NAR refresh failed; publishing failure status."
             fi
             echo "NAR history metadata after refresh:"
-            python scripts/inspect_nar_history.py
+            python scripts/inspect_nar_history.py --output data/auto/nar_accuracy_audit.json
             python scripts/record_nar_frozen_ledger.py
-            git add data/auto/nar_predictions.json data/auto/nar_health.json data/auto/nar_frozen_ledger.json
+            git add data/auto/nar_predictions.json data/auto/nar_health.json data/auto/nar_frozen_ledger.json data/auto/nar_accuracy_audit.json
             if ! git diff --cached --quiet; then
               git commit -m "Update NAR forecasts and refresh health"
               git pull --rebase
