@@ -46,7 +46,7 @@ def corner_positions(value):
     return {n: 1 - pos/(rank-1) for n, pos in positions.items()}
 
 
-def history_runs(tables, history):
+def history_runs(tables, history, details=None):
     """Keep derived ratings in memory. Neither program reads today's results."""
     metadata = {}
     for _, row in tables["racelist"]:
@@ -56,11 +56,16 @@ def history_runs(tables, history):
         distance = row.get("距離", "")
         distance = int(distance) if distance.isdecimal() else 0
         corners = {}
+        early = {}
         for i in range(1, 9):
             label = unicodedata.normalize("NFKC", row.get(f"コーナー名称{i}", "")).strip()
+            if label.endswith(("1角", "1コーナー", "2角", "2コーナー")) and not early:
+                early = corner_positions(row.get(f"コーナー通過順{i}", ""))
             if label.endswith(("4角", "4コーナー")):
                 corners = corner_positions(row.get(f"コーナー通過順{i}", ""))
-        metadata[race] = (distance, corners)
+        condition = row.get("馬場状態", "") or row.get("馬場", "")
+        condition = condition if condition in ("良", "稍重", "重", "不良") else None
+        metadata[race] = (distance, corners, early, condition)
     finishes = defaultdict(list)
     for _, row in tables["horselist"]:
         race = key(row)
@@ -69,18 +74,29 @@ def history_runs(tables, history):
         rank, no = row.get("着順", ""), row.get("馬番", "")
         ident, finish_time = horse_key(row), race_time(row.get("タイム", ""))
         if ident and rank.isdecimal() and 1 <= int(rank) <= 30 and no.isdecimal():
-            finishes[race].append((int(rank), int(no), ident, finish_time))
+            weight = None
+            try:
+                value = float(unicodedata.normalize("NFKC", row.get("負担重量", "")))
+                if math.isfinite(value) and 35 <= value <= 80:
+                    weight = value
+            except (TypeError, ValueError):
+                pass
+            finishes[race].append((int(rank), int(no), ident, finish_time, weight))
     for race, finish in finishes.items():
-        winners = [time for rank, _, _, time in finish if rank == 1 and time]
+        winners = [time for rank, _, _, time, _ in finish if rank == 1 and time]
         winner = min(winners, default=None)
-        distance, corners = metadata[race]
-        for _, no, ident, time in finish:
+        distance, corners, early, condition = metadata[race]
+        for rank, no, ident, time, weight in finish:
             score = None
             if winner and time and 600 <= distance <= 4000 and no in corners:
                 gap = max(0, time-winner) * 1000/distance
                 margin = math.exp(-gap/1.5)
                 score = .75*margin + .25*corners[no]
             history.setdefault(ident, {})[race] = score
+            if details is not None:
+                details.setdefault(ident, {})[race] = {"score": score, "distance": distance,
+                    "condition": condition, "early_position": early.get(no), "weight_kg": weight,
+                    "rank": rank}
 
 
 def features_on(history, target):
@@ -103,3 +119,18 @@ def recent_adjustment(weights, field_features):
                 for weight, feature in zip(weights, field_features)]
     total = sum(adjusted)
     return [p/total for p in adjusted]
+
+
+def extended_features_on(details, target):
+    """Five latest prior-day conventional races; raw missing values stay null."""
+    cutoff = target.replace("-", "")
+    earliest = (dt.date.fromisoformat(target)-dt.timedelta(days=LOOKBACK_DAYS)).strftime("%Y%m%d")
+    output = {}
+    for horse, runs in details.items():
+        keys = sorted((r for r in runs if earliest <= r[1] < cutoff
+                       and "帯広" not in r[0] and "ばんえい" not in r[0]),
+                      key=lambda r: (r[1], int(r[2]), r[0]), reverse=True)[:5]
+        if not keys:
+            continue
+        output[horse] = [{"venue": r[0], "date": r[1], **runs[r]} for r in keys]
+    return output
