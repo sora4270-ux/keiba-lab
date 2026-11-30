@@ -171,6 +171,8 @@ def parse_races(tables):
             "distance": stats(cell(row, fields, "うち当距離成績", idx=28)),
             "jockey": stats(cell(row, fields, "騎手成績", idx=17)),
             "entry_weight_text": cell(row, fields, "負担重量", idx=16),
+            "body_weight_text": cell(row, fields, "馬体重"),
+            "body_weight_change_text": cell(row, fields, "馬体重増減", "馬体重増減値", "増減"),
             "rank": as_int(cell(row, fields, "着順", idx=31))
         }
         horse_rows.setdefault(key, []).append(horse)
@@ -406,6 +408,22 @@ def parse_entry_weight(raw, banei=False):
     return value, "valid"
 
 
+def parse_body_weight(raw, change=None):
+    """Parse named entry fields only; do not infer body mass from carried weight."""
+    text = unicodedata.normalize("NFKC", str(raw or "")).strip().replace("−", "-")
+    match = re.fullmatch(r"(\d{3,4})(?:\s*\(([+-]?\d{1,3})\))?", text)
+    if not match or not 250 <= int(match[1]) <= 1400:
+        return None, None
+    separate = unicodedata.normalize("NFKC", str(change if change is not None else "")).strip().replace("−", "-")
+    if separate and not re.fullmatch(r"[+-]?\d{1,3}", separate):
+        return int(match[1]), None
+    inline = int(match[2]) if match[2] is not None else None
+    delta = int(separate) if separate else inline
+    if (separate and inline is not None and delta != inline) or (delta is not None and abs(delta) > 100):
+        delta = None
+    return int(match[1]), delta
+
+
 def prelock_context(race, predicted_at):
     """Capture only observed entry metadata; do not consume results or alter scores."""
     observed = race.get("entry_observed_at")
@@ -442,7 +460,9 @@ def prelock_context(race, predicted_at):
     for h in race["horses"]:
         value, reason = parse_entry_weight(h.get("entry_weight_text"), banei)
         weight_quality[reason] += 1
-        rows.append({"no":h["no"],"weight_kg":value})
+        body, delta = parse_body_weight(h.get("body_weight_text"), h.get("body_weight_change_text"))
+        rows.append({"no":h["no"],"weight_kg":value,"body_weight_kg":body,
+                     "body_weight_change_kg":delta})
     return {"version":"entry_context_v1","source":"NAR daily entry CSV",
             "observed_at":observed.isoformat(timespec="seconds"),
             "discipline":"banei" if banei else "flat",
@@ -533,6 +553,7 @@ def extended_context_shadow(race, baseline, market_p, config, context):
     condition = (context or {}).get("track_condition")
     distance = (context or {}).get("distance_m")
     weights = {h["no"]: h["weight_kg"] for h in (context or {}).get("horses", [])}
+    bodies = {h["no"]: h for h in (context or {}).get("horses", [])}
     scores = []
     covered = 0
     early_positions = []
@@ -561,7 +582,9 @@ def extended_context_shadow(race, baseline, market_p, config, context):
                "same_condition_rating": surface, "near_distance_runs": len(nearby),
                "near_distance_rating": distance_rating,
                "early_position_mean": early_mean if not banei else None,
-               "weight_delta_kg": round(delta,2) if delta is not None else None}
+               "weight_delta_kg": round(delta,2) if delta is not None else None,
+               "body_weight_kg": bodies.get(h["no"], {}).get("body_weight_kg"),
+               "body_weight_change_kg": bodies.get(h["no"], {}).get("body_weight_change_kg")}
         result["horses"].append(row)
         if early_mean is not None and not banei:
             early_positions.append(early_mean)
@@ -1192,6 +1215,13 @@ def monthly_features(target, vintage):
 
 
 def selftest():
+    assert parse_body_weight("４８０（＋６）") == (480, 6)
+    assert parse_body_weight("480", "-4") == (480, -4)
+    assert parse_body_weight("480", "0") == (480, 0)
+    assert parse_body_weight("480", "計不") == (480, None)
+    assert parse_body_weight("480(+6)", "-4") == (480, None)
+    assert parse_body_weight("56") == (None, None)
+    assert parse_body_weight("") == (None, None)
     assert parse_entry_weight("５６．５") == (56.5, "valid")
     assert parse_entry_weight("") == (None, "source_blank")
     assert parse_entry_weight("57kg") == (None, "invalid_format")
