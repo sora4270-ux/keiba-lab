@@ -175,4 +175,6 @@ if __name__ == "__main__":
         meta["contextual_accuracy"] = contextual_accuracy(data)
         meta["five_run_accuracy"] = contextual_accuracy(data, "extended_context", "flat_five_run_v1")
         meta["banei_accuracy"] = contextual_accuracy(data, "extended_context", "banei_prior_finish_v1")
+        from nar_context_validation import report as context_report
+        meta["context_feature_validation"] = context_report(data)
     print(json.dumps(meta, ensure_ascii=False))
