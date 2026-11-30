@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from inspect_nar_history import inspect, daily_audit, contextual_accuracy
+from inspect_nar_history import inspect, daily_audit, contextual_accuracy, market_benchmark, feature_coverage
 
 
 class HistoryInspectionTests(unittest.TestCase):
@@ -106,6 +106,29 @@ class HistoryInspectionTests(unittest.TestCase):
         self.assertEqual(report["skipped"]["missing_or_invalid"], 1)
         self.assertEqual(contextual_accuracy({"races": [good, good]})["groups"], {})
 
+
+    def test_market_benchmark_and_feature_coverage(self):
+        r = {"id":"audit-test","venue":"大井","start_at":"2026-11-30T16:00:00+09:00",
+             "cutoff_at":"2026-11-30T15:45:00+09:00","predicted_at":"2026-11-30T15:40:00+09:00",
+             "locked_at":"2026-11-30T15:40:00+09:00","settled_at":"2026-11-30T16:10:00+09:00",
+             "result":[2,1,3],"ranking":[{"no":1,"win_probability":.5},
+                  {"no":2,"win_probability":.3},{"no":3,"win_probability":.2}],
+             "market_at_lock":{"updated_at":"2026-11-30T15:39:00+09:00",
+                 "horses":[{"no":1,"odds":4},{"no":2,"odds":2},{"no":3,"odds":5}]},
+             "entry_context_at_lock":{"horses":[{"no":1,"body_weight_kg":480,"body_weight_change_kg":0},
+                                                 {"no":2,"body_weight_kg":None}]}}
+        late = dict(r,id="late",locked_at=r["cutoff_at"])
+        data = {"races":[r,late]}
+        result = market_benchmark(data)
+        self.assertEqual(result["groups"]["all"]["races"],1)
+        self.assertEqual(result["groups"]["all"]["model"]["wins"],0)
+        self.assertEqual(result["groups"]["all"]["market"]["wins"],1)
+        self.assertEqual(result["excluded"]["invalid_timing"],1)
+        coverage = feature_coverage(data)
+        self.assertEqual(coverage["body_weight_any"],2)
+        self.assertEqual(coverage["body_weight_all"],0)
+        self.assertEqual(coverage["body_change_any"],2)
+        self.assertEqual(coverage["five_run_ready"],0)
 
 if __name__ == "__main__":
     unittest.main()
