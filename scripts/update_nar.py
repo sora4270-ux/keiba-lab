@@ -21,7 +21,7 @@ import urllib.request
 import zipfile
 from zoneinfo import ZoneInfo
 from odds_encoding import detect_odds_csv_encoding
-from recent_form import LOOKBACK_DAYS, features_on, history_runs, horse_key, recent_adjustment
+from recent_form import LOOKBACK_DAYS, features_on, history_runs, horse_key, recent_adjustment, extended_features_on
 from value_strategy_v5 import build_shadow_plan
 from trio_strategy import (diversified_trifecta_tickets, combination_odds_indexes, ticket_ranking,
                            value_selection, calibration_for_podium, position_weights, trifecta_plan)
@@ -523,6 +523,81 @@ def contextual_form_shadow(race, baseline, market_p, config):
                               for i, h in enumerate(horses)]}
 
 
+def extended_context_shadow(race, baseline, market_p, config, context):
+    """Freeze a separate prospective model and missing-aware feature diagnostics."""
+    banei = is_banei_venue(race["venue"])
+    version = "banei_prior_finish_v1" if banei else "flat_five_run_v1"
+    result = {"version": version, "status": "insufficient_history",
+              "market_available": bool(market_p), "horses": []}
+    extended = race.get("extended_recent") or []
+    condition = (context or {}).get("track_condition")
+    distance = (context or {}).get("distance_m")
+    weights = {h["no"]: h["weight_kg"] for h in (context or {}).get("horses", [])}
+    scores = []
+    covered = 0
+    early_positions = []
+    def weighted(values):
+        return (.5 + sum(w*v for w,v in values))/(1+sum(w for w,_ in values)) if values else None
+    for i, h in enumerate(race["horses"]):
+        runs = extended[i] if i < len(extended) and extended[i] else []
+        field = "finish_percentile" if banei else "score"
+        observed = [(5-j, r[field]) for j,r in enumerate(runs[:5]) if r.get(field) is not None]
+        recent = weighted(observed)
+        matching = [(5-j, r["score"]) for j,r in enumerate(runs[:5])
+                    if condition and r.get("condition") == condition and r.get("score") is not None]
+        nearby = [(5-j, r["score"]) for j,r in enumerate(runs[:5])
+                  if distance and r.get("distance") and abs(r["distance"]-distance) <= 200
+                  and r.get("score") is not None]
+        surface = weighted(matching)
+        distance_rating = weighted(nearby)
+        early = [(5-j,r["early_position"]) for j,r in enumerate(runs[:5])
+                 if r.get("early_position") is not None]
+        early_mean = sum(w*v for w,v in early)/sum(w for w,_ in early) if early else None
+        old_weights = [r["weight_kg"] for r in runs[:5] if r.get("weight_kg") is not None]
+        current_weight = weights.get(h["no"])
+        delta = current_weight - sum(old_weights)/len(old_weights) if current_weight is not None and old_weights and not banei else None
+        row = {"no": h["no"], "runs": len(runs), "usable": len(observed),
+               "recent_rating": recent, "same_condition_runs": len(matching),
+               "same_condition_rating": surface, "near_distance_runs": len(nearby),
+               "near_distance_rating": distance_rating,
+               "early_position_mean": early_mean if not banei else None,
+               "weight_delta_kg": round(delta,2) if delta is not None else None}
+        result["horses"].append(row)
+        if early_mean is not None and not banei:
+            early_positions.append(early_mean)
+        if recent is not None:
+            covered += 1
+        # Explicitly provisional: weight and pace are diagnostics, not assumed
+        # causal advantages. Missing features contribute no adjustment.
+        if banei:
+            scores.append(recent if recent is not None else .5)
+        else:
+            score = math.log(max(baseline[i], 1e-12))
+            score += .7*(recent-.5)*len(observed)/5 if recent is not None else 0.
+            score += .35*(surface-.5)*len(matching)/5 if surface is not None else 0.
+            score += .35*(distance_rating-.5)*len(nearby)/5 if distance_rating is not None else 0.
+            scores.append(score)
+    result["covered"] = covered
+    result["pace_proxy"] = {"early_position_covered": len(early_positions),
+                            "historically_forward_count": sum(x >= .75 for x in early_positions)}
+    if not banei and len(early_positions)*2 >= len(race["horses"]):
+        result["pace_proxy"]["status"] = "historical_position_only"
+    else:
+        result["pace_proxy"]["status"] = "not_available"
+    if covered*2 < len(race["horses"]) or not market_p:
+        return result
+    if banei:
+        form = normalized([math.exp(3*(s-max(scores))) for s in scores])
+        candidate = [.85*m+.15*f for m,f in zip(market_p,form)]
+    else:
+        candidate = normalized([math.exp(s-max(scores)) for s in scores])
+    result["status"] = "ready"
+    result["probabilities"] = [{"no":h["no"], "baseline":round(baseline[i],10),
+                                 "candidate":round(candidate[i],10)}
+                                for i,h in enumerate(race["horses"])]
+    return result
+
+
 def trifecta_value_shadow(ordered, trifecta_market, timestamp, market_observed_at=None):
     """Conservative diagnostic only: never rewrite immutable production tickets."""
     result = {"policy": "prelock_trifecta_value_shadow_v1", "status": "skip",
@@ -665,6 +740,7 @@ def forecast(race, timestamp, market=None, calibration=None, trio_market=None, m
     }
     output["feature_validation"]["contextual_form"] = contextual_form_shadow(race, probs, market_p, cfg)
     context = prelock_context(race, timestamp)
+    output["feature_validation"]["extended_context"] = extended_context_shadow(race, probs, market_p, cfg, context)
     if context is not None:
         output["entry_context_at_lock"] = context
     if field_trios:
@@ -1080,7 +1156,7 @@ def fetch_daily_zip(url=BASE_URL, max_download=MAX_DOWNLOAD):
 
 
 def monthly_features(target, vintage):
-    cache_dir = Path(os.environ.get("RUNNER_TEMP") or tempfile.gettempdir()) / "keiba-form-v1"
+    cache_dir = Path(os.environ.get("RUNNER_TEMP") or tempfile.gettempdir()) / "keiba-form-v2"
     cache = cache_dir / f"{target}-{vintage}.json"
     try:
         return json.loads(cache.read_text(encoding="utf-8"))
@@ -1090,18 +1166,21 @@ def monthly_features(target, vintage):
     first = (day - dt.timedelta(days=LOOKBACK_DAYS)).replace(day=1)
     month = day.replace(day=1)
     history = {}
+    details = {}
     complete = True
     while month >= first:
         url = BASE_URL.split("?", 1)[0] + "?" + urlencode(
             {"type": "monthly", "k_year": month.year, "k_month": f"{month.month:02d}"})
         try:
-            history_runs(load_zip_tables(fetch_daily_zip(url)), history)
+            history_runs(load_zip_tables(fetch_daily_zip(url)), history, details)
         except (OSError, ValueError, zipfile.BadZipFile) as exc:
             complete = False
             print(f"NAR近走データ {month:%Y-%m} を取得できません: {exc}", file=sys.stderr)
         month = (month - dt.timedelta(days=1)).replace(day=1)
-    features = features_on(history, target)
-    if complete and features:
+    features = {"base": features_on(history, target),
+                "flat": extended_features_on(details, target),
+                "banei": extended_features_on(details, target, banei=True)}
+    if complete and features["base"]:
         try:
             cache_dir.mkdir(parents=True, exist_ok=True)
             with tempfile.NamedTemporaryFile(dir=cache_dir, mode="w", encoding="utf-8", delete=False) as tmp:
@@ -1461,7 +1540,9 @@ def main():
     if upcoming:
         features = monthly_features(today, vintage)
         for race in upcoming:
-            race["recent_features"] = [features.get(h["history_key"]) for h in race["horses"]]
+            race["recent_features"] = [features["base"].get(h["history_key"]) for h in race["horses"]]
+            discipline = "banei" if is_banei_venue(race["venue"]) else "flat"
+            race["extended_recent"] = [features[discipline].get(h["history_key"]) for h in race["horses"]]
     previous = load_persisted_history(DATA_PATH)
     odds_index, trio_index, trifecta_index = {}, {}, {}
     odds_status = "unavailable"
