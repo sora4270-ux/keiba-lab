@@ -151,6 +151,88 @@ def contextual_accuracy(data, field="contextual_form", version="contextual_form_
             "note": "Prospective paired accuracy diagnostics only; timestamp checks are not independent authentication. No automatic promotion or ROI claim."}
 
 
+def market_benchmark(data):
+    """Compare archived pre-lock model probabilities with the same market."""
+    from collections import Counter
+    ids_seen = Counter(r.get("id") for r in data["races"] if isinstance(r, dict))
+    groups = {}
+    excluded = Counter()
+    for r in data["races"]:
+        try:
+            if ids_seen[r["id"]] != 1 or r.get("result_alternatives") or r.get("status") == "draft":
+                excluded["duplicate_dead_heat_or_draft"] += 1
+                continue
+            start, cutoff, predicted, locked, settled = [dt.datetime.fromisoformat(r[k]) for k in
+                ("start_at", "cutoff_at", "predicted_at", "locked_at", "settled_at")]
+            if any(t.utcoffset() is None for t in (start, cutoff, predicted, locked, settled)) or not (
+                    predicted <= locked < cutoff == start-dt.timedelta(minutes=15) < start <= settled):
+                excluded["invalid_timing"] += 1
+                continue
+            snap = r.get("market_at_lock") or {}
+            observed = dt.datetime.fromisoformat(snap["updated_at"]) if snap.get("updated_at") else None
+            if observed is None or observed.utcoffset() is None or not dt.timedelta(0) <= locked-observed <= dt.timedelta(minutes=15):
+                excluded["missing_or_stale_market"] += 1
+                continue
+            ids = [h["no"] for h in r["ranking"]]
+            actual = r["result"]
+            market = {h["no"]: float(h["odds"]) for h in snap["horses"]}
+            p = [float(h["win_probability"]) for h in r["ranking"]]
+            if (len(ids)<3 or len(set(ids))!=len(ids) or len(snap["horses"])!=len(market)
+                    or len(actual)!=3 or len(set(actual))!=3 or not set(actual).issubset(ids)
+                    or not all(math.isfinite(x) and x>0 for x in p)
+                    or not all(math.isfinite(market[i]) and 1<=market[i]<10000 for i in ids)):
+                excluded["invalid_inputs"] += 1
+                continue
+            values = {}
+            for label, raw in (("model", p), ("market", [1/market[i] for i in ids])):
+                total = sum(raw)
+                probs = [v/total for v in raw]
+                top = ids[min(range(len(ids)), key=lambda i: (-probs[i], ids[i]))]
+                values[label] = (int(top==actual[0]), int(top in actual),
+                                 -math.log(max(probs[ids.index(actual[0])],1e-12)))
+            for key in ("all", "venue:"+r["venue"]):
+                g = groups.setdefault(key, {"races":0, "model":[0,0,0.], "market":[0,0,0.]})
+                g["races"] += 1
+                for label, v in values.items():
+                    g[label] = [a+b for a,b in zip(g[label],v)]
+        except (KeyError, ValueError, TypeError, IndexError, AttributeError, OverflowError):
+            excluded["missing_or_invalid"] += 1
+    result = {}
+    for key,g in groups.items():
+        n = g["races"]
+        result[key] = {"races":n}
+        for label in ("model","market"):
+            win, top3, loss = g[label]
+            result[key][label] = {"wins":win,"top3":top3,"win_rate_pct":round(100*win/n,2),
+                                  "top3_rate_pct":round(100*top3/n,2),"log_loss":round(loss/n,6)}
+    return {"groups":result,"excluded":dict(excluded),
+            "note":"Historical paired accuracy only; no ROI or independent proof of pre-lock capture."}
+
+
+def feature_coverage(data):
+    counts = {"frozen":0,"context_present":0,"body_weight_any":0,"body_weight_all":0,
+              "body_change_any":0,"contextual_ready":0,"five_run_ready":0,"banei_ready":0}
+    for r in data["races"]:
+        if not isinstance(r, dict):
+            continue
+        counts["frozen"] += 1
+        c = r.get("entry_context_at_lock") or {}
+        horses = c.get("horses") or []
+        counts["context_present"] += bool(c)
+        counts["body_weight_any"] += any(h.get("body_weight_kg") is not None for h in horses)
+        counts["body_weight_all"] += bool(horses) and all(h.get("body_weight_kg") is not None for h in horses)
+        counts["body_change_any"] += any(h.get("body_weight_change_kg") is not None for h in horses)
+        f = r.get("feature_validation") or {}
+        counts["contextual_ready"] += (f.get("contextual_form") or {}).get("status") == "ready"
+        ext = f.get("extended_context") or {}
+        if ext.get("status") == "ready":
+            if ext.get("version") == "flat_five_run_v1":
+                counts["five_run_ready"] += 1
+            elif ext.get("version") == "banei_prior_finish_v1":
+                counts["banei_ready"] += 1
+    return counts
+
+
 def inspect(path=PATH):
     if not path.exists():
         return {"status": "missing", "bytes": 0, "frozen_count": None}
@@ -177,4 +259,17 @@ if __name__ == "__main__":
         meta["banei_accuracy"] = contextual_accuracy(data, "extended_context", "banei_prior_finish_v1")
         from nar_context_validation import report as context_report
         meta["context_feature_validation"] = context_report(data)
-    print(json.dumps(meta, ensure_ascii=False))
+        meta["source_updated_at"] = data.get("updated_at")
+        meta["feature_coverage"] = feature_coverage(data)
+        meta["market_benchmark"] = market_benchmark(data)
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--output", type=Path)
+    args = parser.parse_args()
+    payload = json.dumps(meta, ensure_ascii=False) + "\n"
+    if args.output:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        tmp = args.output.with_suffix(".tmp")
+        tmp.write_text(payload, encoding="utf-8")
+        tmp.replace(args.output)
+    print(payload, end="")
