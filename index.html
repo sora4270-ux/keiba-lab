@@ -118,7 +118,22 @@
     .formation-row{background:#f0f5fb;border-radius:8px;padding:7px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) auto;gap:7px;align-items:start}
     .formation-col{min-width:0}
     .formation-col small{display:block;font-size:10px;color:#415b77}
-    .formation-col strong{font-size:14px;color:#173c5f;overflow-wrap:anywhere}
+    .formation-col strong{font-size:14px;color:#173c5f;overflow-wrap:anywhere;display:flex;flex-wrap:wrap;gap:4px}
+    .formation-horse{display:inline-flex;align-items:center;justify-content:center;min-width:27px;min-height:27px;padding:2px 5px;border:1px solid #a8b6c6;border-radius:5px;background:#e5ebf2;color:#20364c;font-size:15px;font-weight:800;line-height:1.15}
+    .formation-horse[data-frame="1"]{background:#fff;color:#18202b;border-color:#87919b}
+    .formation-horse[data-frame="2"]{background:#222;color:#fff;border-color:#222}
+    .formation-horse[data-frame="3"]{background:#c51c30;color:#fff;border-color:#c51c30}
+    .formation-horse[data-frame="4"]{background:#1555b6;color:#fff;border-color:#1555b6}
+    .formation-horse[data-frame="5"]{background:#f5d32a;color:#181818;border-color:#a58a0c}
+    .formation-horse[data-frame="6"]{background:#147b43;color:#fff;border-color:#147b43}
+    .formation-horse[data-frame="7"]{background:#ee8a26;color:#171717;border-color:#b45a09}
+    .formation-horse[data-frame="8"]{background:#f5a8c5;color:#402133;border-color:#c96f97}
+    .forecast-bets .bet-section{margin:5px 0}
+    .compact-mode-label{font-size:12px;font-weight:800;color:#395373;margin:8px 0 3px}
+    .compact-note{font-size:11px;color:#536579;margin:4px 0}
+    .nar-race .nar-line,.jra-card .nar-line{gap:4px}
+    .nar-race .nar-pick,.jra-card .nar-pick{padding:5px 7px;font-size:12px}
+    .forecast-value{border-top:1px solid var(--line);margin-top:8px;padding-top:6px}
     .formation-count{font-size:11px;white-space:nowrap;align-self:center}
     .forecast-details{margin-top:9px;border-top:1px solid var(--line)}
     .forecast-details>summary{padding:9px 0;font-size:12px;font-weight:750;color:#395373;cursor:pointer}
@@ -1158,18 +1173,26 @@ function ticketFormations(tickets,ordered){
  const full=used.length*(used.length-1)*(used.length-2)/(ordered?1:6);
  return used.length>=3&&total===full?[{columns:[used,used,used],count:total}]:groups;
 }
-function betSectionHtml(label,tickets,ordered,raceId){
+function formationHorseHtml(no,rows=[]){
+ const horse=rows.find(h=>Number(h?.no)===Number(no));
+ const value=horse?.frame_no??horse?.frame??horse?.waku??horse?.bracket_no??horse?.['枠番'];
+ const frame=Number(value);
+ const valid=Number.isInteger(frame)&&frame>=1&&frame<=8;
+ return '<span class="formation-horse"'+(valid?' data-frame="'+frame+'"':'')+
+  ' title="'+(valid?frame+'枠':'枠番未取得')+'・馬番'+esc(no)+'" aria-label="'+(valid?frame+'枠':'枠番不明')+' 馬番'+esc(no)+'">'+esc(no)+'</span>';
+}
+function betSectionHtml(label,tickets,ordered,raceId,rows=[],expanded=false){
  const groups=ticketFormations(tickets,ordered);
  const count=groups.reduce((n,g)=>n+g.count,0);
  const columns=ordered?['1着','2着','3着']:['1列目','2列目','3列目'];
  const body=groups.map(group=>'<div class="formation-row">'+group.columns.map((values,i)=>
-  '<div class="formation-col"><small>'+columns[i]+'</small><strong>'+values.join('・')+'</strong></div>'
+  '<div class="formation-col"><small>'+columns[i]+'</small><strong>'+values.map(no=>formationHorseHtml(no,rows)).join('')+'</strong></div>'
  ).join('')+'<span class="formation-count">'+group.count+'点</span></div>').join('');
  const key=JSON.stringify([raceId,label]);
- return '<details class="bet-section" data-bet-section="'+esc(key)+'"><summary>'+esc(label)+' <small>'+
+ return '<details class="bet-section" data-bet-section="'+esc(key)+'"'+(expanded?' open':'')+'><summary>'+esc(label)+' <small>'+
   (count?'フォーメーション ／ '+count+'点':'候補なし')+'</small></summary>'+
  (count?'<div class="formation-list">'+body+'</div>'+
-  '<p class="tiny muted">'+(ordered?'同じ馬の重複は除外。':'着順なし。同じ3頭の組は1点。')+'</p>':'')+'</details>';
+  '':'')+'</details>';
 }
 function forecastShortBets(rows,fallback){
  const usable=Array.isArray(rows)&&rows.length>=3&&rows.every(h=>
@@ -1241,8 +1264,8 @@ function narForecastConfidence(r){
  return predictionConfidence(r.ranking,quality.missingMarket||quality.staleMarket);
 }
 function confidenceBadge(confidence){
- if(!confidence)return '';
- return '<span class="confidence-tag" data-confidence="'+confidence.grade+'">信頼度 <b>'+confidence.grade+'</b></span>';
+ if(!confidence)return '<span class="confidence-tag">信頼度 未算出</span>';
+ return '<span class="confidence-tag" data-confidence="'+confidence.grade+'" title="本命の推定1着確率。実測的中率ではありません">信頼度 <b>'+confidence.win.toFixed(1)+'%</b> '+confidence.grade+'</span>';
 }
 function confidenceDetail(confidence){
  if(!confidence)return '';
@@ -1269,7 +1292,7 @@ function forecastPicksHtml(top,odds=()=>'' ){
   const text=Number.isFinite(chance)?'<b>'+narPct(chance*100)+'</b>':'';
   return '<span class="nar-pick"><span class="pick-role">'+mark+' '+role+'</span>'+esc(h.no)+'番 '+esc(h.name||'')+' '+text+
    (text?'<small>'+(i>0&&h.podium_probability!=null?'3着内':'勝率')+'</small>':'')+'<small>'+esc(odds(h))+'</small></span>';
- }).join('')+'</div><p class="tiny muted">保存済み候補順の評価印。単穴・注は人気順位とは別です。</p>';
+ }).join('')+'</div>';
 }
 function forecastExtraCandidatesHtml(rows,top,trio,trifecta){
  const marked=new Set(forecastMarks(top).map(x=>Number(x.horse.no)));
@@ -1293,19 +1316,29 @@ function betDecisionGuide(rows,top,market=null,confidenceOverride=null){
   (valid?' ／ 組み合わせ '+esc(tickets.map(t=>t.join('－')).join('、')):'')+'</div>'+
   '<p class="tiny muted">'+esc(caution)+'</p></div>';
 }
-function compactBetsHtml(rows,top,trio,trifecta,raceId,showWideBox=false,market=null,confidenceOverride=null){
- const short=forecastShortBets(rows,top);
- const confidence=confidenceOverride||predictionConfidence(rows,Boolean(market)&&(!market.updated_at||!Array.isArray(market.horses)||market.horses.length!==rows.length));
- const wideNumbers=confidenceWideNumbers(rows,confidence);
- const wideTickets=wideBoxTickets(wideNumbers);
- const blocks=[['win','単勝'],['place','複勝'],['quinella','馬連'],['exacta','馬単'],['wide','ワイド']].map(([key,label])=>{
-  const tickets=key==='wide'?wideTickets:short[key],separator=key==='exacta'?'→':'－';
-  return '<div><dt>'+label+'</dt><dd>'+ (tickets.length?tickets.map(t=>t.join(separator)).join('、'):'—')+
-   (tickets.length?'<small>'+tickets.length+'点</small>':'')+'</dd></div>';
+function compactBetsHtml(rows,top,trio,trifecta,raceId,showWideBox=false,market=null,confidenceOverride=null,race=null){
+ const horses=Array.isArray(rows)?rows:[];
+ const frameRows=horses.map(h=>{
+  const source=market?.horses?.find(x=>Number(x.no)===Number(h.no));
+  return {...source,...h,frame_no:h.frame_no??h.frame??h.waku??source?.frame_no??source?.frame??source?.waku};
  });
- return betDecisionGuide(rows,top,market,confidence)+forecastExtraCandidatesHtml(rows,top,trio,trifecta)+'<div class="forecast-bets" aria-label="券種別の参考買い目"><dl class="forecast-short">'+blocks.join('')+'</dl>'+
-  betSectionHtml('三連複',trio,false,raceId)+betSectionHtml('三連単',trifecta,true,raceId)+
-  (showWideBox?'<details class="bet-section"><summary>ワイド・信頼度別BOX '+wideTickets.length+'点（'+(wideTickets.length*100)+'円）</summary>'+(wideTickets.length===10?betListHtml(wideTickets,false):'<p class="tiny muted">信頼度または6位までの予想が不足・見送り</p>')+'</details>':'')+'</div>';
+ const reference=(label,tickets,ordered)=>betSectionHtml(label,tickets||[],ordered,raceId,frameRows);
+ const value=race?.strategy_v5;
+ const tv=race?.trio_value;
+ const tf=race?.trifecta_value_shadow;
+ const trioValue=value?.status==='experimental_candidate'&&Array.isArray(value.tickets)?value.tickets:
+  tv?.status==='candidate'&&Array.isArray(tv.tickets)?tv.tickets:[];
+ const trifectaValue=tf?.status==='candidate'&&Array.isArray(tf.tickets)?tf.tickets:[];
+ const valueHtml=(trioValue.length||trifectaValue.length)?
+  (trioValue.length?reference('三連複・期待値検証',trioValue,false):'')+
+  (trifectaValue.length?reference('三連単・期待値検証',trifectaValue,true):'')+
+  '<p class="compact-note">公式オッズに基づく未検証のモデル候補。高配当・利益を保証しません。</p>':
+  '<p class="compact-note">公式オッズ条件を満たす検証候補なし／データ不足</p>';
+ return '<div class="forecast-bets" aria-label="三連複・三連単の参考買い目">'+
+  '<div class="compact-mode-label">的中率重視（保存候補）</div>'+
+  reference('三連複',trio,false)+reference('三連単',trifecta,true)+
+  '<div class="forecast-value"><details><summary>回収率重視（期待値・検証）</summary>'+valueHtml+'</details></div>'+
+  '<p class="compact-note">馬番の色＝取得済み枠色 ／ 灰色＝枠番不明</p></div>';
 }
 function forecastDetails(label,contents,id){
  return '<details class="forecast-details" data-bet-section="'+esc(JSON.stringify([id,label]))+'"><summary>'+
@@ -2248,8 +2281,7 @@ function narRender(data,localCopy=false){
   return '<div class="nar-race"><div class="nar-race-head"><strong>'+esc(displayDate)+'</strong><span class="forecast-status">'+confidenceBadge(confidence)+'<span class="pill '+(r.result?'':'gray')+'">'+esc(actual)+'</span></span></div>'+
    '<div class="muted tiny">発走 '+esc(String(r.start_at||'').slice(11,16)||'未取得')+
    (marketList.length?'':' ／ 単勝オッズ未取得')+'</div>'+forecastPicksHtml(top,p=>pickOdds(p.no))+
-   compactBetsHtml(r.ranking,top,trio,tickets,r.id,true,r.market_at_lock,narForecastConfidence(r))+savedSimulationButton(r)+
-   forecastDetails('予想の根拠・オッズ・予算・検証',details,r.id)+'</div>';
+   compactBetsHtml(r.ranking,top,trio,tickets,r.id,true,r.market_at_lock,narForecastConfidence(r),r)+forecastDetails('詳細・検証',savedSimulationButton(r)+details,r.id)+'</div>';
  }).join(''));
 }
 function narHealthText(record,now=Date.now()){
@@ -2459,8 +2491,8 @@ function jraAutoRender(venue,date,raceNumber,mode){
    raceInsightHtml(r,'JRA')+budgetTicketsHtml(trio,tickets,r.ranking||top)+trifectaPlanHtml(r)+jraXRaceLink(r);
   return '<div class="jra-card"><div class="jra-card-head"><strong>'+label+'</strong><span class="forecast-status">'+confidenceBadge(confidence)+'<span class="pill '+(draft?'gray':'')+'">'+esc(status)+'</span></span></div>'+
    '<p class="tiny muted">発走 '+esc(String(r.start_at||'').slice(11,16)||'未取得')+'</p>'+
-   (mode==='results'?wagers+forecastDetails('保存時の予想印',forecastPicksHtml(top),r.id+'-marks'):picks+compactBetsHtml(r.ranking,top,trio,tickets,r.id))+
-   savedSimulationButton(r)+forecastDetails('オッズ・予算・参考情報',details,r.id)+'</div>';
+   (mode==='results'?wagers+forecastDetails('保存時の予想印',forecastPicksHtml(top),r.id+'-marks'):picks+compactBetsHtml(r.ranking,top,trio,tickets,r.id,false,null,null,r))+
+   forecastDetails('詳細・検証',savedSimulationButton(r)+details,r.id)+'</div>';
  }).join(''));
 }
 async function jraAutoRefresh(silent=false){
@@ -2533,8 +2565,7 @@ function jraForecastCard(r,top,trio){
   allOdds+raceInsightHtml(r,'JRA')+budgetTicketsHtml(trio,tickets,shown)+purchaseDetailHtml(r)+trifectaPlanHtml(r)+jraXRaceLink(r);
  return '<div class="jra-card"><div class="jra-card-head"><strong>'+esc(r.date+' '+r.venue+' '+(r.raceNo||'')+'R')+
   '</strong><span class="forecast-status">'+confidenceBadge(confidence)+'<span class="pill gray">予想確定</span></span></div><p class="tiny muted">発走 '+esc(String(r.startAt||'').slice(11,16)||'未取得')+
-  '</p>'+picks+compactBetsHtml(r.runners,top,trio,tickets,r.id)+savedSimulationButton(r)+
-  forecastDetails('全頭のオッズ・人気順・予算',details,r.id)+'</div>';
+  '</p>'+picks+compactBetsHtml(r.runners,top,trio,tickets,r.id,false,r.market,null,r)+forecastDetails('詳細・検証',savedSimulationButton(r)+details,r.id)+'</div>';
 }
 function jraAutoPredict(races,label){
  jraValidRaces(races);
