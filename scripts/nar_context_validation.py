@@ -119,7 +119,29 @@ def selftest():
     assert transform({"early_position_mean":.9}, "historical_early_position")==.4
     assert abs(sum(adjusted([.6,.3,.1],[0.,1.,-1.],.5))-1)<1e-12
     assert all(v["status"]=="insufficient_data" for v in report({"races":[]})["features"].values())
-    print("PASS: frozen context feature transforms and missing-data gates")
+    fixture = []
+    for day in range(1, 11):
+        date = f"2026-11-{day:02d}"
+        for n in range(12):
+            fixture.append({
+                "id": f"test-{day}-{n}", "date": date, "venue": "大井",
+                "start_at":date+"T16:00:00+09:00", "cutoff_at":date+"T15:45:00+09:00",
+                "locked_at":date+"T15:40:00+09:00", "predicted_at":date+"T15:40:00+09:00",
+                "settled_at":date+"T16:10:00+09:00", "result":[2,1,3],
+                "ranking":[{"no":i} for i in (1,2,3)],
+                "feature_validation":{"extended_context":{
+                    "version":"flat_five_run_v1","status":"ready",
+                    "probabilities":[{"no":i,"candidate":1/3} for i in (1,2,3)],
+                    "horses":[{"no":1,"weight_delta_kg":3}, {"no":2,"weight_delta_kg":-3},
+                              {"no":3,"weight_delta_kg":0}]}}})
+    item = report({"races":fixture})["features"]["carried_weight_delta"]
+    assert item["training_races"] == 84 and item["baseline"]["races"] == 36
+    assert item["validation_start"] == "2026-11-08"
+    assert item["coefficient"] < 0 and item["validation_improved"]
+    assert report({"races":fixture})["features"]["body_weight_change"]["complete_races"] == 0
+    late = dict(fixture[0], id="late", locked_at=fixture[0]["cutoff_at"])
+    assert report({"races":fixture+[late]})["features"]["carried_weight_delta"]["complete_races"] == 120
+    print("PASS: frozen context transforms, date holdout, missing-data and late-lock gates")
 
 
 if __name__ == "__main__":
