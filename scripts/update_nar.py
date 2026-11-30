@@ -16,6 +16,7 @@ from pathlib import Path
 import re
 import sys
 import tempfile
+import time
 from urllib.parse import urlencode
 import urllib.request
 import zipfile
@@ -1243,6 +1244,12 @@ def selftest():
     row[0], row[1], row[2], row[3] = "門別", "20261102", "1", "1540"
     races = parse_races({"racelist": [(row, {})], "horselist": horse_template})
     assert len(races) == 1
+    quote_key = ("門別", "20261102", 1)
+    full = {h["no"]: {"odds": 2.0} for h in races[0]["horses"]}
+    for quotes, bucket in ((full, "complete"), ({1: full[1]}, "partial"), ({}, "none")):
+        coverage = upcoming_quote_coverage(races, {quote_key: quotes}, now)
+        assert coverage["upcoming"] == 1 and coverage[bucket] == 1
+    assert upcoming_quote_coverage(races, {quote_key: full}, races[0]["start"])["upcoming"] == 0
     # Official 36-column headerless CSV: zero change is a real value.
     mass_row = list(horse_template[0][0])
     mass_row[22], mass_row[23] = "480", "0"
@@ -1588,10 +1595,27 @@ def load_persisted_history(path):
     return previous
 
 
+def upcoming_quote_coverage(races, odds_index, now):
+    """Count coverage only; never infer missing quotes or change picks."""
+    coverage = {"upcoming": 0, "complete": 0, "partial": 0, "none": 0}
+    for race in races:
+        if race["date"] != now.date().isoformat() or now >= race["start"] - FORECAST_LOCK_BEFORE_START:
+            continue
+        eligible = {h["no"] for h in race["horses"]}
+        key = (race["venue"], race["date"].replace("-", ""), race["race_no"])
+        present = eligible.intersection(odds_index.get(key, {}))
+        coverage["upcoming"] += 1
+        coverage["complete" if present == eligible else "partial" if present else "none"] += 1
+    return coverage
+
+
 def main():
     if "--selftest" in sys.argv:
         selftest()
         return
+    started = time.monotonic()
+    phases = {}
+    phase_start = started
     # Capture the clock AFTER network fetches, so a slow ZIP download cannot
     # produce forecasts timestamped before the T-15 cutoff retroactively.
     source_bytes = fetch_daily_zip()
@@ -1602,6 +1626,8 @@ def main():
         raise RuntimeError("有効なレースがありません。CSV形式か配信状況を確認してください")
     for race in races:
         race["entry_observed_at"] = entry_observed_at
+    phases["entry_download_parse_seconds"] = round(time.monotonic() - phase_start, 3)
+    phase_start = time.monotonic()
     observed = dt.datetime.now(JST)
     today = observed.date().isoformat()
     vintage = (observed - dt.timedelta(hours=3)).date().isoformat()
@@ -1612,20 +1638,36 @@ def main():
             race["recent_features"] = [features["base"].get(h["history_key"]) for h in race["horses"]]
             discipline = "banei" if is_banei_venue(race["venue"]) else "flat"
             race["extended_recent"] = [features[discipline].get(h["history_key"]) for h in race["horses"]]
+    phases["recent_form_seconds"] = round(time.monotonic() - phase_start, 3)
+    phase_start = time.monotonic()
     previous = load_persisted_history(DATA_PATH)
+    phases["history_read_seconds"] = round(time.monotonic() - phase_start, 3)
+    phase_start = time.monotonic()
     odds_index, trio_index, trifecta_index = {}, {}, {}
     odds_status = "unavailable"
     try:
         odds_archive = fetch_daily_zip(ODDS_URL, MAX_ODDS_DOWNLOAD)
+        phases["odds_download_seconds"] = round(time.monotonic() - phase_start, 3)
+        phase_start = time.monotonic()
         odds_index = odds_market_index(odds_archive)
         odds_status = "available" if odds_index else "empty"
         trio_index, trifecta_index = combination_odds_indexes(odds_archive)
     except Exception as exc:
         print(f"NAR公式オッズ未取得（予想・結果は続行）: {exc}", file=sys.stderr)
+    phases["odds_parse_or_failed_attempt_seconds"] = round(time.monotonic() - phase_start, 3)
+    phase_start = time.monotonic()
     now = dt.datetime.now(JST)
     out, added, settled_count, payout_count = update_data(races, now, previous, payback_index(tables), odds_index, trio_index, trifecta_index)
     verify_history_preserved(previous, out)
+    phases["forecast_update_validate_seconds"] = round(time.monotonic() - phase_start, 3)
     out["odds_feed"] = {"date": now.date().isoformat(), "status": odds_status}
+    out["refresh_diagnostics"] = {
+        "observed_at": now.isoformat(timespec="seconds"),
+        "phase_seconds": phases,
+        "elapsed_before_write_seconds": round(time.monotonic() - started, 3),
+        "quote_coverage": upcoming_quote_coverage(races, odds_index, now),
+        "note": "Download/processing wall time and current feed coverage only; not proof of upstream quote time or historical missing causes."
+    }
     print(f"NAR single-win feed: {odds_status}; {len(odds_index)} races with quotes")
     serialized = json.dumps(out, ensure_ascii=False, separators=(",", ":")) + "\n"
     if not DATA_PATH.exists() or DATA_PATH.read_text(encoding="utf-8") != serialized:
