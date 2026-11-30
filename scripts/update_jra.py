@@ -55,7 +55,11 @@ def normalized_race(r):
         odds = float(h["odds"])
         if not 1 <= n <= 18 or not name or len(name) > 90 or not math.isfinite(odds) or not 1 <= odds < 10000:
             raise ValueError("Missing or invalid horse number/name/odds")
-        horses.append({"no": n, "name": name, "odds": odds})
+        horse = {"no": n, "name": name, "odds": odds}
+        frame = h.get("frame_no", h.get("frame", h.get("waku")))
+        if isinstance(frame, int) and not isinstance(frame, bool) and 1 <= frame <= 8:
+            horse["frame_no"] = frame
+        horses.append(horse)
     if not 3 <= len(horses) <= 18 or len(set(x["no"] for x in horses)) != len(horses):
         raise ValueError("3-18 unique runners with current win odds are required")
     return {
@@ -76,6 +80,7 @@ def forecast(r, now):
     runners = r["horses"]
     ranking = [
         {"no": runners[i]["no"], "name": runners[i]["name"],
+         **({"frame_no": runners[i]["frame_no"]} if "frame_no" in runners[i] else {}),
          "win_probability": round(p[i], 6), "odds": runners[i]["odds"], "popularity": popularity[i]}
         for i in ranks
     ]
