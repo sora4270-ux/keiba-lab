@@ -87,8 +87,18 @@ for date, rows in sorted(groups.items()):
             t = tuple(sorted(x["ticket"]))
             y = int(t==actual)
             band = "under_20" if odds<20 else "20_to_50" if odds<50 else "50_plus"
-            for scope in ("all", row.get("venue","unknown")):
-                for label in ("all_candidates", "selected" if t in chosen else "not_selected"):
+            try:
+                observed=dt.datetime.fromisoformat(value["observed_at"])
+                locked=dt.datetime.fromisoformat(row["locked_at"])
+                cutoff=dt.datetime.fromisoformat(row["cutoff_at"])
+                valid=observed<=locked<cutoff and locked-observed<=dt.timedelta(minutes=15)
+            except (KeyError,TypeError,ValueError):
+                valid=False
+            venue=row.get("venue","unknown")
+            discipline="ばんえい" if venue in ("帯広ば","帯広") else "平地" if venue!="unknown" else "不明"
+            quality="timestamp_valid" if valid else "timestamp_invalid"
+            for scope in ("all", venue, "discipline:"+discipline):
+                for label in ("all_candidates", "selected" if t in chosen else "not_selected", quality, quality+("_selected" if t in chosen else "_not_selected")):
                     a = audit.setdefault(scope,{}).setdefault(label,{}).setdefault(band,dict(n=0,expected_hits=0.,actual_hits=0,brier_sum=0.,ratio_error_max=0.,timestamp_invalid=0))
                     a["n"]+=1
                     a["expected_hits"]+=p
@@ -97,13 +107,6 @@ for date, rows in sorted(groups.items()):
                     ratio=x.get("model_return_multiple")
                     if isinstance(ratio,(int,float)):
                         a["ratio_error_max"]=max(a["ratio_error_max"],abs(p*odds-ratio))
-                    try:
-                        observed=dt.datetime.fromisoformat(value["observed_at"])
-                        locked=dt.datetime.fromisoformat(row["locked_at"])
-                        cutoff=dt.datetime.fromisoformat(row["cutoff_at"])
-                        valid=observed<=locked<cutoff and locked-observed<=dt.timedelta(minutes=15)
-                    except (KeyError,TypeError,ValueError):
-                        valid=False
                     a["timestamp_invalid"]+=int(not valid)
     for scope in audit.values():
         for label in scope.values():
