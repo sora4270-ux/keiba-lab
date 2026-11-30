@@ -277,34 +277,71 @@ def market_probabilities(horses, odds_by_no):
 
 
 def learn_parameters(records, now):
-    """Only prior SETTLED races train. Never use mutable display 'market'."""
+    """Train on strictly pre-lock, settled conventional-racing snapshots.
+
+    Fit on the earlier 70%; accept a changed parameter only if it also
+    reduces log loss on the untouched later 30%. Never use display odds.
+    """
     history = []
+    id_counts = {}
+    for record in records:
+        if isinstance(record, dict) and isinstance(record.get("id"), str):
+            ident = record["id"]
+            id_counts[ident] = id_counts.get(ident, 0) + 1
     for record in records:
         try:
+            if (not isinstance(record, dict) or not record.get("id")
+                    or id_counts.get(record["id"]) != 1 or record.get("status") == "draft"
+                    or record.get("result_alternatives") or not record.get("venue")
+                    or is_banei_venue(record["venue"])):
+                continue
             settled = dt.datetime.fromisoformat(record["settled_at"])
-            locked = dt.datetime.fromisoformat(record.get("locked_at") or record["predicted_at"])
+            locked = dt.datetime.fromisoformat(record["locked_at"])
+            predicted = dt.datetime.fromisoformat(record["predicted_at"])
+            cutoff = dt.datetime.fromisoformat(record["cutoff_at"])
+            start = dt.datetime.fromisoformat(record["start_at"])
+            if not all(x.utcoffset() is not None for x in (settled, locked, predicted, cutoff, start)):
+                continue
+            if not (predicted <= locked < cutoff == start - FORECAST_LOCK_BEFORE_START
+                    and start <= settled < now):
+                continue
             rows = record["ranking"]
-            winner = record["result"][0]
+            result = record["result"]
             ids = [r["no"] for r in rows]
-            values = [float(r.get("form_probability", r["win_probability"])) for r in rows]
-            if not (settled < now and locked < now and winner in ids and len(ids) >= 3
+            # Mixed win probabilities are not independent form inputs.
+            values = [float(r["form_probability"]) for r in rows]
+            if not (len(result) == 3 and len(set(result)) == 3 and set(result).issubset(ids)
+                    and len(ids) >= 3 and len(set(ids)) == len(ids)
                     and all(math.isfinite(v) and v > 0 for v in values)):
                 continue
-            history.append((settled, record, ids, normalized(values), ids.index(winner)))
-        except (KeyError, TypeError, ValueError, IndexError):
+            history.append((settled, record, ids, normalized(values), ids.index(result[0])))
+        except (KeyError, TypeError, ValueError, IndexError, OverflowError, AttributeError):
             continue
-    history.sort(key=lambda x: x[0])
+    history.sort(key=lambda x: (x[0], x[1]["id"]))
     history = history[-400:]
     n = len(history)
-    alpha = 1.
-    if n >= 25:
-        def loss(a):
-            result = 0.
-            for _, _, _, probs, pos in history:
-                adjusted = normalized([p ** a for p in probs])
-                result -= math.log(max(adjusted[pos], 1e-10))
-            return result / n + .006 * (a - 1) ** 2
-        alpha = min([.5, .75, 1., 1.25, 1.5, 2.], key=loss)
+
+    def validated_parameter(rows, candidates, baseline, loss, minimum):
+        # A small or non-improving validation set leaves the baseline intact.
+        if len(rows) < minimum:
+            return baseline, None
+        split = int(len(rows) * .7)
+        train, holdout = rows[:split], rows[split:]
+        candidate = min(candidates, key=lambda v: loss(train, v) + .006 * (v-baseline)**2)
+        old_loss, new_loss = loss(holdout, baseline), loss(holdout, candidate)
+        accepted = candidate != baseline and new_loss < old_loss - .005
+        return (candidate if accepted else baseline), {
+            "training_races": len(train), "validation_races": len(holdout),
+            "baseline_log_loss": round(old_loss, 6),
+            "candidate_log_loss": round(new_loss, 6),
+            "candidate": candidate, "accepted": accepted}
+
+    def form_loss(rows, a):
+        return sum(-math.log(max(normalized([p ** a for p in probs])[pos], 1e-10))
+                   for _, _, _, probs, pos in rows) / len(rows)
+
+    alpha, form_validation = validated_parameter(
+        history, [.5, .75, 1., 1.25, 1.5, 2.], 1., form_loss, 100)
     prelock = []
     for _, record, ids, form, winner_pos in history:
         snap = record.get("market_at_lock")
@@ -312,26 +349,31 @@ def learn_parameters(records, now):
             continue
         try:
             observed = dt.datetime.fromisoformat(snap["updated_at"])
-            locked = dt.datetime.fromisoformat(record.get("locked_at") or record["predicted_at"])
+            locked = dt.datetime.fromisoformat(record["locked_at"])
             deadline = dt.datetime.fromisoformat(record["cutoff_at"])
-            if observed > locked or observed >= deadline or locked - observed > MAX_FORECAST_ODDS_AGE:
+            if not observed <= locked < deadline or locked - observed > MAX_FORECAST_ODDS_AGE:
                 continue
             odds = {h["no"]: h for h in snap["horses"]}
-            market = market_probabilities([{"no": n} for n in ids], odds)
+            if len(odds) != len(snap["horses"]):
+                continue
+            market = market_probabilities([{"no": no} for no in ids], odds)
             if market:
                 prelock.append((normalized([p ** alpha for p in form]), market, winner_pos))
-        except (KeyError, TypeError, ValueError, IndexError):
+        except (KeyError, TypeError, ValueError, IndexError, OverflowError):
             continue
-    weight = .8  # Use the market as primary anchor; fit only when sample is sufficient.
-    if len(prelock) >= 60:
-        def market_loss(w):
-            return (sum(-math.log(max((1-w)*p[i] + w*m[i], 1e-10))
-                        for p, m, i in prelock) / len(prelock)
-                    + .01 * (w-.8)**2)
-        weight = min([.5, .6, .7, .8, .9], key=market_loss)
-    podium = calibration_for_podium([r for r in records if not r.get("result_alternatives")], now, alpha)
+
+    def market_loss(rows, w):
+        return sum(-math.log(max((1-w)*p[i] + w*m[i], 1e-10))
+                   for p, m, i in rows) / len(rows)
+
+    # Market-only is a comparison candidate, not an automatic promotion.
+    weight, market_validation = validated_parameter(
+        prelock, [.5, .6, .7, .8, .9, 1.], .8, market_loss, 100)
+    podium = calibration_for_podium([r for _, r, _, _, _ in history], now, alpha)
     return {"form_alpha": alpha, "market_weight": weight, **podium,
-            "form_training_races": n, "market_training_races": len(prelock)}
+            "form_training_races": n, "market_training_races": len(prelock),
+            "calibration_policy": "conventional_temporal_holdout_v1",
+            "form_validation": form_validation, "market_validation": market_validation}
 
 
 def parse_entry_weight(raw, banei=False):
@@ -546,7 +588,8 @@ def forecast(race, timestamp, market=None, calibration=None, trio_market=None, m
         "cutoff_at": deadline.isoformat(timespec="minutes"),
         "model": ("banei_market_only_provisional_v1" if market_p else "banei_unvalidated_form_fallback_v1") if banei else ("form_market_v5_adaptive" if market_p else "form_v5_adaptive_no_odds"),
         "calibration": {k: cfg.get(k) for k in ("form_alpha", "market_weight",
-                  "form_training_races", "market_training_races", "place_market_weight",
+                  "form_training_races", "market_training_races", "calibration_policy",
+                  "form_validation", "market_validation", "place_market_weight",
                   "show_market_weight", "podium_training_races", "trio_market_calibration")},
         "simulation_model": "stage_weights_v1",
         "feature_validation": observed_feature_shadow(race),
@@ -1253,13 +1296,28 @@ def selftest():
     assert trained["market_at_lock"]["updated_at"] == trained["locked_at"]
     assert trained["cutoff_at"] == "2026-11-02T15:25+09:00"
     assert forecast(races[0], now)["model"] == "form_v5_adaptive_no_odds"
-    past = [dict(pre, result=[1, 2, 3], settled_at="2026-11-02T16:01:00+09:00",
+    past = [dict(pre, id=f"synthetic-{i}", result=[1, 2, 3], settled_at="2026-11-02T16:01:00+09:00",
                  market={"horses": list(big_fav.values()),
                          "updated_at": "2026-11-02T16:10:00+09:00"})
-            for _ in range(30)]
+            for i in range(30)]
     assert learn_parameters(past, dt.datetime(2026, 11, 2, 17, tzinfo=JST))["form_training_races"] == 30
     assert learn_parameters(past, dt.datetime(2026, 11, 2, 17, tzinfo=JST))["market_training_races"] == 0
     assert learn_parameters(past, dt.datetime(2026, 11, 2, 15, tzinfo=JST))["form_training_races"] == 0
+    audit_now = dt.datetime(2026, 11, 2, 17, tzinfo=JST)
+    bad = [dict(past[0], id="bad-banei", venue="帯広"),
+           dict(past[0], id="bad-late", locked_at=past[0]["cutoff_at"]),
+           dict(past[0], id="bad-deadheat", result_alternatives=[[1, 3, 2]]),
+           dict(past[0], id="bad-form", ranking=[
+               {k: v for k, v in row.items() if k != "form_probability"}
+               for row in past[0]["ranking"]])]
+    assert learn_parameters(past + bad, audit_now)["form_training_races"] == 30
+    assert learn_parameters(past + [past[0]], audit_now)["form_training_races"] == 29
+    assert learn_parameters(past, audit_now)["form_validation"] is None
+    sample = [dict(past[0], id=f"validation-{i}") for i in range(100)]
+    validation = learn_parameters(sample, audit_now)["form_validation"]
+    assert validation["training_races"] == 70 and validation["validation_races"] == 30
+    assert validation["accepted"] == (validation["candidate"] != 1. and
+        validation["candidate_log_loss"] < validation["baseline_log_loss"] - .005)
     print("PASS: pre-lock odds, history-only calibration and immutable predictions")
     print("PASS: official NAR single-win odds, popularity and frozen ranking")
     print("PASS: early provisional forecasts, T-15 cutoff, late safe finalization, frozen picks and results")
