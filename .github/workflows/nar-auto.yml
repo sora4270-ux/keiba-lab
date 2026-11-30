@@ -21,6 +21,7 @@ on:
       - 'tests/value_strategy_v5_test.py'
       - 'tests/odds_encoding_test.py'
       - 'scripts/inspect_nar_history.py'
+      - 'scripts/nar_context_validation.py'
       - 'scripts/audit_nar_roi_coverage.py'
       - 'scripts/audit_nar_pick_marks.py'
       - 'tests/nar_pick_marks_test.py'
@@ -98,6 +99,7 @@ jobs:
           python -m unittest discover -s tests -p 'nar_frozen_history_guard_test.py'
           python -m unittest discover -s tests -p 'nar_frozen_ledger_test.py'
           python -m unittest discover -s tests -p 'nar_pick_marks_test.py'
+          python scripts/nar_context_validation.py --selftest
           python scripts/update_nar.py --selftest
           python -m unittest discover -s tests -p 'odds_encoding_test.py'
           python scripts/trio_strategy.py --selftest
