@@ -120,6 +120,7 @@
     .formation-col small{display:block;font-size:10px;color:#415b77}
     .formation-col strong{font-size:14px;color:#173c5f;overflow-wrap:anywhere;display:flex;flex-wrap:wrap;gap:4px}
     .formation-horse{display:inline-flex;align-items:center;justify-content:center;min-width:27px;min-height:27px;padding:2px 5px;border:1px solid #a8b6c6;border-radius:5px;background:#e5ebf2;color:#20364c;font-size:15px;font-weight:800;line-height:1.15}
+    .formation-horse .frame-label{font-size:9px;font-weight:650;margin-right:3px;white-space:nowrap}
     .formation-horse[data-frame="1"]{background:#fff;color:#18202b;border-color:#87919b}
     .formation-horse[data-frame="2"]{background:#222;color:#fff;border-color:#222}
     .formation-horse[data-frame="3"]{background:#c51c30;color:#fff;border-color:#c51c30}
@@ -1179,7 +1180,7 @@ function formationHorseHtml(no,rows=[]){
  const frame=Number(value);
  const valid=Number.isInteger(frame)&&frame>=1&&frame<=8;
  return '<span class="formation-horse"'+(valid?' data-frame="'+frame+'"':'')+
-  ' title="'+(valid?frame+'枠':'枠番未取得')+'・馬番'+esc(no)+'" aria-label="'+(valid?frame+'枠':'枠番不明')+' 馬番'+esc(no)+'">'+esc(no)+'</span>';
+  ' title="'+(valid?frame+'枠':'枠番未取得')+'・馬番'+esc(no)+'" aria-label="'+(valid?frame+'枠':'枠番不明')+' 馬番'+esc(no)+'">'+(valid?'<span class="frame-label">'+frame+'枠</span>':'')+esc(no)+'</span>';
 }
 function betSectionHtml(label,tickets,ordered,raceId,rows=[],expanded=false){
  const groups=ticketFormations(tickets,ordered);
@@ -1265,7 +1266,7 @@ function narForecastConfidence(r){
 }
 function confidenceBadge(confidence){
  if(!confidence)return '<span class="confidence-tag">信頼度 未算出</span>';
- return '<span class="confidence-tag" data-confidence="'+confidence.grade+'" title="本命の推定1着確率。実測的中率ではありません">信頼度 <b>'+confidence.win.toFixed(1)+'%</b> '+confidence.grade+'</span>';
+ return '<span class="confidence-tag" data-confidence="'+confidence.grade+'" title="本命の推定1着確率。実測的中率ではありません">本命信頼度 <b>'+confidence.win.toFixed(1)+'%</b> '+confidence.grade+'</span>';
 }
 function confidenceDetail(confidence){
  if(!confidence)return '';
@@ -1319,7 +1320,7 @@ function betDecisionGuide(rows,top,market=null,confidenceOverride=null){
 function compactBetsHtml(rows,top,trio,trifecta,raceId,showWideBox=false,market=null,confidenceOverride=null,race=null){
  const horses=Array.isArray(rows)?rows:[];
  const frameRows=horses.map(h=>{
-  const source=market?.horses?.find(x=>Number(x.no)===Number(h.no));
+  const source=Array.isArray(market?.horses)?market.horses.find(x=>Number(x.no)===Number(h.no)):null;
   return {...source,...h,frame_no:h.frame_no??h.frame??h.waku??source?.frame_no??source?.frame??source?.waku};
  });
  const reference=(label,tickets,ordered)=>betSectionHtml(label,tickets||[],ordered,raceId,frameRows);
@@ -1329,9 +1330,16 @@ function compactBetsHtml(rows,top,trio,trifecta,raceId,showWideBox=false,market=
  const trioValue=value?.status==='experimental_candidate'&&Array.isArray(value.tickets)?value.tickets:
   tv?.status==='candidate'&&Array.isArray(tv.tickets)?tv.tickets:[];
  const trifectaValue=tf?.status==='candidate'&&Array.isArray(tf.tickets)?tf.tickets:[];
- const valueHtml=(trioValue.length||trifectaValue.length)?
+ const longshot=race?.longshot_value_shadow;
+ const highOddsHtml=longshot?.policy==="high_odds_research_v1"?[["trio","三連複・大穴検証",false],["trifecta","三連単・大穴検証",true]].map(([key,label,ordered])=>{
+  const data=longshot[key];
+  if(data?.status!=="experimental_candidate"||!Array.isArray(data.tickets)||!data.tickets.length)return "";
+  const notes=(Array.isArray(data.evaluated)?data.evaluated:[]).map(x=>esc(x.ticket.join("-"))+"："+esc(x.official_odds)+"倍 / 推定期待倍率 "+esc(x.model_return_multiple)+"倍").join(" ／ ");
+  return reference(label,data.tickets,ordered)+'<p class="compact-note">'+notes+'</p>';
+ }).join(""):"";
+ const valueHtml=(trioValue.length||trifectaValue.length||highOddsHtml)?
   (trioValue.length?reference('三連複・期待値検証',trioValue,false):'')+
-  (trifectaValue.length?reference('三連単・期待値検証',trifectaValue,true):'')+
+  (trifectaValue.length?reference('三連単・期待値検証',trifectaValue,true):'')+highOddsHtml+
   '<p class="compact-note">公式オッズに基づく未検証のモデル候補。高配当・利益を保証しません。</p>':
   '<p class="compact-note">公式オッズ条件を満たす検証候補なし／データ不足</p>';
  return '<div class="forecast-bets" aria-label="三連複・三連単の参考買い目">'+
