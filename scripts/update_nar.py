@@ -171,8 +171,10 @@ def parse_races(tables):
             "distance": stats(cell(row, fields, "うち当距離成績", idx=28)),
             "jockey": stats(cell(row, fields, "騎手成績", idx=17)),
             "entry_weight_text": cell(row, fields, "負担重量", idx=16),
-            "body_weight_text": cell(row, fields, "馬体重"),
-            "body_weight_change_text": cell(row, fields, "馬体重増減", "馬体重増減値", "増減"),
+            # NAR official horselist schema: columns 23/24 (1-based).
+            # Never guess positions in a named or unexpected-length schema.
+            "body_weight_text": cell(row, fields, "馬体重", idx=22 if not fields and len(row) == 36 else None),
+            "body_weight_change_text": cell(row, fields, "馬体重増減", "馬体重増減値", "増減", idx=23 if not fields and len(row) == 36 else None),
             "rank": as_int(cell(row, fields, "着順", idx=31))
         }
         horse_rows.setdefault(key, []).append(horse)
@@ -1241,6 +1243,20 @@ def selftest():
     row[0], row[1], row[2], row[3] = "門別", "20261102", "1", "1540"
     races = parse_races({"racelist": [(row, {})], "horselist": horse_template})
     assert len(races) == 1
+    # Official 36-column headerless CSV: zero change is a real value.
+    mass_row = list(horse_template[0][0])
+    mass_row[22], mass_row[23] = "480", "0"
+    for sample, expected in (
+        ((mass_row, {}), (480, 0)),
+        ((mass_row, {"馬体重": "490", "馬体重増減": "-4"}), (490, -4)),
+        ((mass_row, {"馬体重": "", "馬体重増減": ""}), (None, None)),
+        ((mass_row + [""], {}), (None, None)),
+        ((mass_row, {"馬名": mass_row[6]}), (None, None)),
+    ):
+        checked = parse_races({"racelist": [(row, {})],
+                               "horselist": [sample] + horse_template[1:]})[0]["horses"][0]
+        assert parse_body_weight(checked["body_weight_text"],
+                                 checked["body_weight_change_text"]) == expected
     early, early_added, _, _ = update_data(races, now - dt.timedelta(minutes=15), {})
     assert early_added == 0 and early["races"] == [] and len(early["drafts"]) == 1
     assert len(early["schedule"]) == 1 and early["schedule"][0]["date"] == "2026-11-02"
