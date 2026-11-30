@@ -292,7 +292,7 @@
    <p id="nar-odds-status" class="hint" role="status" aria-live="polite">単勝オッズの取得状況を確認中...</p>
    <span id="nar-last-check" aria-live="polite">新着レースを画面表示中に約2分ごと確認します。</span>
    <div class="venue-toolbar date-toolbar"><div class="field"><label for="nar-view-date">開催日</label><select id="nar-view-date"><option value="today">今日</option><option value="all">すべての日付</option></select></div><div class="field"><label for="nar-view-venue">競馬場</label><select id="nar-view-venue"><option value="all">全競馬場</option></select></div><div class="field"><label for="nar-view-number">レース番号</label><select id="nar-view-number"><option value="all">全レース</option><option value="1">1R</option><option value="2">2R</option><option value="3">3R</option><option value="4">4R</option><option value="5">5R</option><option value="6">6R</option><option value="7">7R</option><option value="8">8R</option><option value="9">9R</option><option value="10">10R</option><option value="11">11R</option><option value="12">12R</option></select></div><button type="button" class="btn sm reset-filter" data-reset-scope="nar">今日・全競馬場に戻す</button></div>
-   <div class="view-mode"><div class="field"><label for="nar-view-mode">表示内容を選択</label><select id="nar-view-mode"><option value="predictions">レース予想</option><option value="results">レース結果</option></select></div><div class="mode-choices" data-mode-select="nar-view-mode" role="group" aria-label="地方競馬の表示内容"><button type="button" class="mode-choice" data-mode="predictions" aria-pressed="true">🏇 レース予想</button><button type="button" class="mode-choice" data-mode="results" aria-pressed="false">🎯 レース結果</button></div><span class="hint-copy">予想は事前公開→発走15分前締切→確定保存。結果表示・的中率には確定予想のみを使います。</span></div>
+   <div class="view-mode"><div class="field"><label for="nar-view-mode">表示内容を選択</label><select id="nar-view-mode"><option value="predictions">レース予想</option><option value="results">レース結果</option></select></div><div class="mode-choices" data-mode-select="nar-view-mode" role="group" aria-label="地方競馬の表示内容"><button type="button" class="mode-choice" data-mode="predictions" aria-pressed="true">🏇 レース予想</button><button type="button" class="mode-choice" data-mode="results" aria-pressed="false">🎯 レース結果</button></div><span class="hint-copy">予想は事前公開→発走5分前締切→確定保存。結果表示・的中率には確定予想のみを使います。</span></div>
    <div id="nar-results-summary" hidden>
    <div id="nar-kpis" class="metric-grid" aria-label="自動予想の的中率"></div>
     <div class="hrow" style="margin-top:16px"><h3 style="margin:0">実測特徴量の予想検証（地方競馬のみ）</h3></div><div id="nar-feature-validation" class="roi-mini" aria-live="polite"></div><p class="roi-hint">近走の走破時計差と4角位置、距離・競馬場・騎手・全成績を発走前に保存し、現行予想と同一レースで1着的中率を比較。脚質・馬場状態・斤量は信頼できる事前入力がないため未採点。未取得のレースは除外し、結果を見てから予想を作り直しません。</p>
@@ -315,12 +315,12 @@
    <div id="nar-races"><div class="empty">データ読み込み待ち</div></div>
    <p class="section-note">全頭の単勝オッズが揃った新規予想では、三連複は全出走馬から推定確率順に最大10点。三連単は確率順の候補と、過去の検証成績を踏まえた仮想の資金配分を表示します。</p>
    <p class="section-note">確定済みレースはNAR公式CSVに払戻が掲載されると券種別の確定金額（100円あたり）と、保存済み買い目を各100円購入した場合の参考収支を表示します。払戻未取得時は金額を表示しません。</p>
-    <p class="section-note">自動予想は毎回のデータ取得とGitHub Actionsの稼働状況によって遅延・欠測する場合があります。実際の発走・確定結果は主催者発表でご確認ください。旧モデルの予想はそのまま保存。新規予想は発走前の単勝オッズを主に使い、確定結果で過去成績モデルの確率を補正します（学習件数が不足すると固定係数）。出馬表取得後は事前予想を表示・更新し、発走15分前を締切として直前の保存済み予想を固定します。GitHub Actionsの実行遅延により確定保存の反映時刻が遅れる場合があります。事前予想は的中率・回収率に含めず、確定済みの買い目は後から変更しません。的中・収益は保証しません。</p>
+    <p class="section-note">自動予想は毎回のデータ取得とGitHub Actionsの稼働状況によって遅延・欠測する場合があります。実際の発走・確定結果は主催者発表でご確認ください。旧モデルの予想はそのまま保存。新規予想は発走前の単勝オッズを主に使い、確定結果で過去成績モデルの確率を補正します（学習件数が不足すると固定係数）。出馬表取得後は事前予想を表示・更新し、発走5分前を締切として直前の保存済み予想を固定します。GitHub Actionsの実行遅延により確定保存の反映時刻が遅れる場合があります。事前予想は的中率・回収率に含めず、確定済みの買い目は後から変更しません。的中・収益は保証しません。</p>
  </section>
 
 
  <section id="jra-center" class="panel" aria-label="JRA中央競馬のレース予想と成績">
-  <div class="hrow"><h2>🏆 中央競馬（JRA）予想</h2><span class="pill amber">発走15分前に予想固定</span></div>
+  <div class="hrow"><h2>🏆 中央競馬（JRA）予想</h2><span class="pill amber">発走5分前に予想固定</span></div>
   <p class="intro" style="margin-top:9px">東京・中山・京都・阪神などJRA10競馬場に対応。入力された出馬表から<b>三連複・三連単の買い目</b>を発走前に保存し、確定結果との的中率を集計します。</p>
   <div class="live-warning">JRA公式の出馬表を自動取得する接続は未設定です。JRA-VAN Data Lab.はWindows向けで、通常契約のデータをWebサイトへ再配信できません。<b>自分で入力した情報または公開利用が許可されたデータ</b>のみ取り込みます。オッズのみではAI学習予測でなく市場支持率による推定です。</div>
   <section class="jra-card" id="jra-netkeiba" aria-labelledby="jra-netkeiba-title">
@@ -352,28 +352,28 @@
   </section>
   <div class="jra-card" id="jra-automated" aria-label="中央競馬の許諾済みデータ自動取得">
    <div class="hrow"><h3 style="margin:0">⚡ 中央競馬・自動取得＆自動予想</h3><span class="pill amber">許諾済みデータ接続が必要</span></div>
-   <p class="tiny muted" style="margin-top:10px">配信権限のあるデータ提供元を設定すると、サーバーが約5分ごとに取得・予想更新し、発走15分前までの予想を固定。確定着順が提供されれば結果も自動照合します。</p>
+   <p class="tiny muted" style="margin-top:10px">配信権限のあるデータ提供元を設定すると、サーバーが約5分ごとに取得・予想更新し、発走5分前までの予想を固定。確定着順が提供されれば結果も自動照合します。</p>
    <p class="hint" id="jra-auto-status" role="status" aria-live="polite">自動取得の設定状況を確認中...</p>
    <div class="controls"><button type="button" class="btn primary sm" id="jra-auto-refresh">サーバーの最新予想を再取得</button><a class="btn sm" style="text-decoration:none" href="https://github.com/sora4270-ux/keiba-lab/blob/main/docs/JRA_AUTO_SETUP.md" target="_blank" rel="noopener noreferrer">データ接続の設定</a></div>
    <div class="jra-summary" id="jra-auto-summary" hidden aria-label="中央競馬自動予想の参考成績"></div>
    <div id="jra-auto-races"><div class="empty">データ接続状況を確認しています。</div></div>
    <p class="tiny muted">自動予想の記録はサーバー側に保存し、端末の手動予想とは別集計です。最新のオッズ・結果の取得を保証するものではありません。買い目は検証用で、的中・利益は保証しません。</p>
   </div>
-  <div class="jra-card"><h3>① 取込済みJRAの一括予想</h3><p class="tiny muted">中央競馬の出馬表CSV・JSONまたは許諾済みフィードから予想できます。発走15分前までが対象です。</p>
+  <div class="jra-card"><h3>① 取込済みJRAの一括予想</h3><p class="tiny muted">中央競馬の出馬表CSV・JSONまたは許諾済みフィードから予想できます。発走5分前までが対象です。</p>
 <p id="jra-import-count" class="hint" role="status">出馬表を取り込んでください。</p>
 <div id="jra-import-list" class="race-preview"></div>
 <div class="controls"><button type="button" class="btn primary sm" id="jra-predict-imported" disabled>JRA全レースを予想</button><button type="button" class="btn sm" id="jra-import-sync">配信データを更新</button></div>
 <p class="tiny muted">取り込んでいない出馬表や最新オッズは自動生成しません。入力した出典の正確性をご確認ください。</p></div>
 <div class="jra-card" id="jra-odds-update" aria-label="JRA保存済み予想の表示用単勝オッズ更新">
    <h3 style="margin-top:0">📈 保存済みJRA予想の単勝オッズを反映</h3>
-   <p class="tiny muted">JRA公式画面などで確認した倍率を、<b>馬番と単勝オッズ</b>の2列で貼り付けます（例：1 2.6）。変更するのは表示用オッズのみです。発走15分前に固定した予想順位・勝率・買い目は変更しません。自動取得ではありません。</p>
+   <p class="tiny muted">JRA公式画面などで確認した倍率を、<b>馬番と単勝オッズ</b>の2列で貼り付けます（例：1 2.6）。変更するのは表示用オッズのみです。発走5分前に固定した予想順位・勝率・買い目は変更しません。自動取得ではありません。</p>
    <div class="field"><label for="jra-odds-race">対象の保存済みレース</label><select id="jra-odds-race"><option value="">保存済みJRA予想なし</option></select></div>
    <label for="jra-odds-paste" class="tiny muted" style="display:block;margin-top:9px">馬番 単勝オッズ（1行1頭、例：1 2.6）</label>
    <textarea id="jra-odds-paste" class="jra-textarea" spellcheck="false" placeholder="1 2.6&#10;2 38.6&#10;3 61.7"></textarea>
    <div class="controls"><button type="button" class="btn primary sm" id="jra-odds-apply">表示用オッズを保存・反映</button></div>
    <p id="jra-odds-message" class="hint" role="status" aria-live="polite">倍率は入力時点の参考値です。最新値はJRA公式で確認してください。</p>
   </div>
-  <div class="hrow" style="margin-top:18px"><h3 style="margin:0">② かんたん入力</h3><span class="muted tiny">発走15分前まで・3頭以上</span></div>
+  <div class="hrow" style="margin-top:18px"><h3 style="margin:0">② かんたん入力</h3><span class="muted tiny">発走5分前まで・3頭以上</span></div>
   <div class="jra-input-grid">
     <div class="field"><label for="jra-venue">競馬場</label><select id="jra-venue"><option>東京</option><option>中山</option><option>京都</option><option>阪神</option><option>中京</option><option>新潟</option><option>福島</option><option>小倉</option><option>札幌</option><option>函館</option></select></div>
     <div class="field"><label for="jra-race-no">レース</label><select id="jra-race-no"><option value="1">1R</option><option value="2">2R</option><option value="3">3R</option><option value="4">4R</option><option value="5">5R</option><option value="6">6R</option><option value="7">7R</option><option value="8">8R</option><option value="9">9R</option><option value="10">10R</option><option value="11" selected>11R</option><option value="12">12R</option></select></div>
@@ -444,7 +444,7 @@
    <div class="panel">
      <div class="hrow"><h2>01. 出馬表を入力</h2><div class="model-status"><span id="model-badge" class="pill gray">初期モデル・未学習</span></div></div>
      <div class="race-top"><div class="field"><label for="race-name">レース名</label><input id="race-name" type="text" maxlength="100" placeholder="例：東京11R 秋のG1"></div><div class="field"><label for="manual-venue">競馬場（手入力時）</label><select id="manual-venue"><option value="">未指定</option></select></div><div class="field"><label for="manual-race-date">開催日</label><input id="manual-race-date" type="date" aria-label="開催日"></div><div class="field"><label for="manual-race-time">発走予定（JST）</label><input id="manual-race-time" type="time" aria-label="発走予定時刻（日本時間）"></div></div>
-     <p class="hint" id="manual-deadline">実レースの予想は発走15分前が締切。発走時刻を入力し、締切前に履歴へ保存してください。</p><div id="data-mode" class="data-pill">デモ・架空データ</div><div class="hint" id="demo-hint">現在は<strong>架空のサンプルデータ</strong>です。実際の予想には出走馬データを入力・CSV読込してください。</div>
+     <p class="hint" id="manual-deadline">実レースの予想は発走5分前が締切。発走時刻を入力し、締切前に履歴へ保存してください。</p><div id="data-mode" class="data-pill">デモ・架空データ</div><div class="hint" id="demo-hint">現在は<strong>架空のサンプルデータ</strong>です。実際の予想には出走馬データを入力・CSV読込してください。</div>
      <div class="scroll" id="horse-list"><div class="horse-header"><span>馬番</span><span>馬名</span><span>単勝</span><span>近走指数</span><span>距離適性</span><span>馬場適性</span><span>騎手勝率%</span><span>調教評価</span><span>脚質</span><span></span></div><div id="horses"></div></div>
      <div class="hint">目安：近走指数 0〜100／距離・馬場・調教 1〜5（5が高評価）／騎手勝率 0〜100%。指数は<strong>同じ基準</strong>で全頭入力してください。欠損値は自動推測しません。</div>
      <div class="bottom-actions"><div class="controls"><button type="button" class="btn sm" id="add-horse">＋ 馬を追加</button><button type="button" class="btn sm" id="load-sample">サンプル</button><button type="button" class="btn sm" id="clear-horses">全頭クリア</button></div><div class="controls"><button type="button" class="btn sm" id="race-import">出馬表CSV読込</button><button type="button" class="btn sm" id="race-csv-template">CSVひな型</button></div></div>
@@ -641,16 +641,16 @@ function predictionTickets(horses,p,rankedIndexes,fullField=false){
 const pct=x=>`${fmt(100*x)}%`;
 function manualStartAt(){
  const date=$('manual-race-date').value,time=$('manual-race-time').value;
- if(!date||!time)throw Error('開催日・発走予定時刻を入力してください。発走15分前が確定締切です。');
+ if(!date||!time)throw Error('開催日・発走予定時刻を入力してください。発走5分前が確定締切です。');
  return date+'T'+time+':00+09:00';
 }
 function refreshManualDeadline(){
  const elem=$('manual-deadline');if(!elem)return;
- if(demo){elem.className='hint';elem.textContent='デモ予想です。実レースは発走15分前までに履歴へ保存してください。';return;}
+ if(demo){elem.className='hint';elem.textContent='デモ予想です。実レースは発走5分前までに履歴へ保存してください。';return;}
  try{const start=manualStartAt(),cutoff=forecastCutoffMillis(start),closed=Date.now()>=cutoff;
   elem.className='hint'+(closed?' warning':'');
-  elem.textContent=closed?'🔒 発走15分前を過ぎました。新しい予想は確定できません。':'⏰ 予想確定の締切：'+forecastCutoffLabel(start)+'。締切までに履歴へ保存してください。';
- }catch(e){elem.className='hint warning';elem.textContent='開催日と発走予定時刻を入力してください。発走15分前が確定締切です。';}
+  elem.textContent=closed?'🔒 発走5分前を過ぎました。新しい予想は確定できません。':'⏰ 予想確定の締切：'+forecastCutoffLabel(start)+'。締切までに履歴へ保存してください。';
+ }catch(e){elem.className='hint warning';elem.textContent='開催日と発走予定時刻を入力してください。発走5分前が確定締切です。';}
 }
 function analyze(){setError('');try{if(!demo)assertForecastOpen(manualStartAt());const marketMode=oddsOnly(horses);validateRace(horses,marketMode);let p=marketMode?(()=>{let x=horses.map(h=>1/Number(h.odds)),sum=x.reduce((a,b)=>a+b,0);return x.map(v=>v/sum)})():probs(horses,model.weights,$('use-market').checked);const ranks=horses.map((h,i)=>({...h,index:i,p:p[i],ev:p[i]*(+h.odds)-1})).sort((a,b)=>b.p-a.p);const fullField=JRA_VENUES.has($('manual-venue').value);const {trio,tickets,plan}=predictionTickets(horses,p,ranks.map(h=>h.index),fullField);lastResult={p,ranks,trio,tickets,plan,fullField,horseList:clone(horses),race:$('race-name').value||'レース名なし',marketMode};renderResults(lastResult);$('results').classList.add('show');$('results').scrollIntoView({behavior:'smooth',block:'start'});save();}catch(e){invalidate();setError(e.message);}}
 $('run-prediction').addEventListener('click',analyze);
@@ -748,7 +748,7 @@ $('feed-refresh').addEventListener('click',async()=>{const raw=$('feed-url').val
 
 // v3: real prediction snapshots and result scoring. This is local, not a background service.
 // Deadline shared by manual, batch, licensed feeds and JRA.
-const FORECAST_LOCK_MINUTES=15;
+const FORECAST_LOCK_MINUTES=5;
 const FORECAST_TIME_RE=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:\+09:00|Z)$/;
 function forecastCutoffMillis(startAt){
  const time=String(startAt||'');
@@ -758,7 +758,7 @@ function forecastCutoffMillis(startAt){
 }
 function assertForecastOpen(startAt,now=Date.now()){
  const cutoff=forecastCutoffMillis(startAt);
- if(now>=cutoff)throw Error('発走15分前の確定締切を過ぎました。新しい予想は作成・保存できません。');
+ if(now>=cutoff)throw Error('発走5分前の確定締切を過ぎました。新しい予想は作成・保存できません。');
  return cutoff;
 }
 function forecastCutoffLabel(startAt){try{return new Date(forecastCutoffMillis(startAt)).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo',year:'numeric',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})+' JST';}catch(e){return '未設定';}}
@@ -2083,7 +2083,7 @@ function narRender(data,localCopy=false){
  if(learned)status.push('確率補正の学習元：照合済み'+Number(data.learning.form_training_races)+'R ／ 発走前オッズの学習元：'+Number(data.learning.market_training_races)+'R');
  if(Number.isFinite(stamp))status.push('最後の新規予想・結果更新：'+new Date(stamp).toLocaleString('ja-JP'));
  if(old)status.push('データが24時間以上更新されていません');
- status.push('事前予想 '+previews.length+'R ／ 確定予想 '+arr.length+'R ／ 最終確定締切：発走15分前');
+ status.push('事前予想 '+previews.length+'R ／ 確定予想 '+arr.length+'R ／ 最終確定締切：発走5分前');
  if(localCopy)status.push('端末内キャッシュから表示中（最大70件のため競馬場別集計が一部になる場合があります）');
  $('nar-status').textContent=status.join(' ／ ');
  const confirmedResults=arr.filter(r=>Array.isArray(r.result)&&r.result.length===3).length;
@@ -2102,7 +2102,7 @@ function narRender(data,localCopy=false){
   const scheduledTime=new Date(r.start_at).toLocaleTimeString('ja-JP',{timeZone:'Asia/Tokyo',hour:'2-digit',minute:'2-digit',hour12:false});
   const ready=sealedIds.has(r.id),prepared=previews.some(x=>x.id===r.id);
   const remaining=Math.max(0,Math.ceil((Date.parse(r.start_at)-nowMillis)/60000));
-  const state=ready?'予想確定済み':prepared?(Date.parse(r.start_at)-nowMillis<=900000?'事前予想あり・確定保存待ち':'事前予想公開中・15分前に確定'):(remaining<=15?'締切を過ぎたため未予想':'事前予想の準備中');
+  const state=ready?'予想確定済み':prepared?(Date.parse(r.start_at)-nowMillis<=300000?'事前予想あり・確定保存待ち':'事前予想公開中・5分前に確定'):(remaining<=5?'締切を過ぎたため未予想':'事前予想の準備中');
   $('quick-next-race').innerHTML='<div><strong>次の発走予定：'+esc(scheduledTime)+' '+esc(r.venue)+' '+esc(r.race_no)+'R</strong><small>'+('発走まで約'+remaining+'分 ／ '+state)+(localCopy?' ／ 保存データを表示中':'')+'</small></div><button type="button" class="btn sm primary" id="quick-open-next">このレースを見る</button>';
  }else{
   $('quick-next-race').innerHTML='<div><strong>取得済みデータに本日のこれからのレースはありません</strong><small>開催日を切り替えると過去の予想・結果も確認できます。'+(localCopy?' 現在は保存データを表示中。':'')+'</small></div>';
@@ -2229,8 +2229,8 @@ function narRender(data,localCopy=false){
  }
  renderBetCards($('nar-races'),shown.map(r=>{
   if(r._scheduleOnly){
-   const label=Date.parse(r.start_at)-Date.now()>900000?'事前予想の準備中':'締切到達・未予想';
-   return '<div class="nar-race nar-unpredicted"><div class="nar-race-head"><strong>'+esc(r.date+' '+r.venue+' '+r.race_no+'R')+'</strong><span class="pill gray">'+label+'</span></div><div class="muted tiny">発走予定 '+esc(String(r.start_at||'').replace('T',' ').slice(0,16))+' ／ 予想締切 '+esc(frozenCutoffLabel(r))+'</div><p>開催情報のみ取得しました。出馬表が確認でき次第、事前予想と買い目を公開します。発走15分前までに事前予想が作成されなかったレースは集計しません。</p></div>';
+   const label=Date.parse(r.start_at)-Date.now()>300000?'事前予想の準備中':'締切到達・未予想';
+   return '<div class="nar-race nar-unpredicted"><div class="nar-race-head"><strong>'+esc(r.date+' '+r.venue+' '+r.race_no+'R')+'</strong><span class="pill gray">'+label+'</span></div><div class="muted tiny">発走予定 '+esc(String(r.start_at||'').replace('T',' ').slice(0,16))+' ／ 予想締切 '+esc(frozenCutoffLabel(r))+'</div><p>開催情報のみ取得しました。出馬表が確認でき次第、事前予想と買い目を公開します。発走5分前までに事前予想が作成されなかったレースは集計しません。</p></div>';
   }
   const top=r.top5||r.top3||[],tickets=Array.isArray(r.tickets)?r.tickets:[],hits=r.hits||{},trio=savedTrioList(r);
    if(mode==='results'){
