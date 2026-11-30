@@ -1411,6 +1411,29 @@ def selftest():
                                  "form_training_races": 33, "market_training_races": 0})
     with_recent = {**races[0], "recent_features": [(.8, 3)] * 8}
     trial = forecast(with_recent, now, big_fav)
+    prior_run = {"score": .8, "distance": 1400, "condition": "良",
+                 "early_position": .9, "weight_kg": 55., "finish_percentile": .8}
+    extended_race = dict(with_recent, extended_recent=[[prior_run]*5 for _ in range(8)])
+    diagnostic_context = {"track_condition": "良", "distance_m": 1400,
+                          "horses": [{"no": 1, "weight_kg": 56.}]}
+    vector = [1/8]*8
+    ext = extended_context_shadow(extended_race, vector, vector, {}, diagnostic_context)
+    assert ext["status"] == "ready" and ext["version"] == "flat_five_run_v1"
+    assert ext["horses"][0]["same_condition_runs"] == 5
+    assert ext["horses"][0]["weight_delta_kg"] == 1.
+    assert ext["horses"][1]["weight_delta_kg"] is None
+    assert ext["pace_proxy"]["historically_forward_count"] == 8
+    assert abs(sum(r["candidate"] for r in ext["probabilities"]) - 1) < 1e-8
+    assert extended_context_shadow(extended_race, vector, None, {}, None)["status"] != "ready"
+    banei_ext = extended_context_shadow(dict(extended_race, venue="帯広"), vector, vector, {}, None)
+    assert banei_ext["version"] == "banei_prior_finish_v1"
+    assert banei_ext["status"] == "ready" and banei_ext["horses"][0]["weight_delta_kg"] is None
+    history_fixture = {"horse": {
+        ("大井", "20261101", "1"): prior_run,
+        ("帯広", "20261101", "2"): prior_run,
+        ("大井", "20261102", "1"): prior_run}}
+    assert len(extended_features_on(history_fixture, "2026-11-02")["horse"]) == 1
+    assert extended_features_on(history_fixture, "2026-11-02", banei=True)["horse"][0]["venue"] == "帯広"
     comparison = trial["feature_validation"]["contextual_form"]
     assert comparison["status"] == "ready"
     assert abs(sum(r["candidate"] for r in comparison["probabilities"]) - 1) < 1e-8
