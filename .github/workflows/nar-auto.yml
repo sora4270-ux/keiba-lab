@@ -118,7 +118,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/keiba-form-v2
-          key: keiba-form-v2-${{ steps.recent-form-date.outputs.snapshot }}
+          key: keiba-form-schema3-${{ steps.recent-form-date.outputs.snapshot }}
       - name: Refresh and save NAR forecasts and results
         shell: bash
         env:
