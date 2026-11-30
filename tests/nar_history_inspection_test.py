@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from inspect_nar_history import inspect, daily_audit
+from inspect_nar_history import inspect, daily_audit, contextual_accuracy
 
 
 class HistoryInspectionTests(unittest.TestCase):
@@ -80,6 +80,31 @@ class HistoryInspectionTests(unittest.TestCase):
         self.assertEqual(result["by_date_venue"][0]["invalid_timestamps"], 1)
         self.assertEqual(result["by_date_venue"][0]["result_missing"], 1)
         self.assertEqual(result["schedule_count"], 0)
+
+
+    def test_contextual_accuracy_paired_and_no_postlock(self):
+        good = dict(id="nar-test", venue="大井",
+                    start_at="2026-11-30T16:00:00+09:00",
+                    cutoff_at="2026-11-30T15:45:00+09:00",
+                    predicted_at="2026-11-30T15:40:00+09:00",
+                    locked_at="2026-11-30T15:40:00+09:00",
+                    settled_at="2026-11-30T16:10:00+09:00",
+                    result=[2, 1, 3], ranking=[{"no": i} for i in (1, 2, 3)],
+                    feature_validation={"contextual_form": {
+                        "version": "contextual_form_v1", "status": "ready",
+                        "market_available": True, "probabilities": [
+                            {"no": 1, "baseline": .5, "candidate": .3},
+                            {"no": 2, "baseline": .3, "candidate": .5},
+                            {"no": 3, "baseline": .2, "candidate": .2}]}})
+        late = dict(good, id="nar-late", locked_at=good["cutoff_at"])
+        report = contextual_accuracy({"races": [good, late]})
+        paired = report["groups"]["all"]
+        self.assertEqual(paired["races"], 1)
+        self.assertEqual(paired["baseline"]["win_rate_pct"], 0)
+        self.assertEqual(paired["candidate"]["win_rate_pct"], 100)
+        self.assertLess(paired["candidate"]["log_loss"], paired["baseline"]["log_loss"])
+        self.assertEqual(report["skipped"]["missing_or_invalid"], 1)
+        self.assertEqual(contextual_accuracy({"races": [good, good]})["groups"], {})
 
 
 if __name__ == "__main__":
