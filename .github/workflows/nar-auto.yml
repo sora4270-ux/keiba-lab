@@ -115,8 +115,8 @@ jobs:
           echo "snapshot=$(TZ=Asia/Tokyo date -d '3 hours ago' +%F)-$(TZ=Asia/Tokyo date +%F)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v4
         with:
-          path: ${{ runner.temp }}/keiba-form-v1
-          key: keiba-form-v1-${{ steps.recent-form-date.outputs.snapshot }}
+          path: ${{ runner.temp }}/keiba-form-v2
+          key: keiba-form-v2-${{ steps.recent-form-date.outputs.snapshot }}
       - name: Refresh and save NAR forecasts and results
         shell: bash
         env:
