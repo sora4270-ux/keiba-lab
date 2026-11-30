@@ -66,3 +66,49 @@ for date, rows in sorted(groups.items()):
             s["roi"]=round(100*s["returns"]/s["stake"],2)
             s["net"]=s["returns"]-s["stake"]
     (out/date/"report.json").write_text(json.dumps({"date":date,"saved_races":len(rows),"hypothetical":True,"balance_is_retrospective":True,"refunds_not_independently_verified":True,"stats":stats},ensure_ascii=False),encoding="utf-8")
+
+# Diagnostic calibration only; never alter archived forecasts or purchase decisions.
+import math
+import datetime as dt
+for date, rows in sorted(groups.items()):
+    audit = {}
+    for row in rows:
+        result = row.get("result") or []
+        if len(result) != 3:
+            continue
+        value = row.get("trio_value") or {}
+        chosen = {tuple(sorted(t)) for t in value.get("tickets", [])}
+        actual = tuple(sorted(result))
+        for x in value.get("evaluated", []):
+            p = x.get("model_probability")
+            odds = x.get("official_trio_odds")
+            if not isinstance(p,(int,float)) or not math.isfinite(p) or not 0<=p<=1 or not isinstance(odds,(int,float)) or not math.isfinite(odds) or odds<1:
+                continue
+            t = tuple(sorted(x["ticket"]))
+            y = int(t==actual)
+            band = "under_20" if odds<20 else "20_to_50" if odds<50 else "50_plus"
+            for scope in ("all", row.get("venue","unknown")):
+                for label in ("all_candidates", "selected" if t in chosen else "not_selected"):
+                    a = audit.setdefault(scope,{}).setdefault(label,{}).setdefault(band,dict(n=0,expected_hits=0.,actual_hits=0,brier_sum=0.,ratio_error_max=0.,timestamp_invalid=0))
+                    a["n"]+=1
+                    a["expected_hits"]+=p
+                    a["actual_hits"]+=y
+                    a["brier_sum"]+=(p-y)**2
+                    ratio=x.get("model_return_multiple")
+                    if isinstance(ratio,(int,float)):
+                        a["ratio_error_max"]=max(a["ratio_error_max"],abs(p*odds-ratio))
+                    try:
+                        observed=dt.datetime.fromisoformat(value["observed_at"])
+                        locked=dt.datetime.fromisoformat(row["locked_at"])
+                        cutoff=dt.datetime.fromisoformat(row["cutoff_at"])
+                        valid=observed<=locked<cutoff and locked-observed<=dt.timedelta(minutes=15)
+                    except (KeyError,TypeError,ValueError):
+                        valid=False
+                    a["timestamp_invalid"]+=int(not valid)
+    for scope in audit.values():
+        for label in scope.values():
+            for a in label.values():
+                a["mean_probability"]=a["expected_hits"]/a["n"]
+                a["observed_frequency"]=a["actual_hits"]/a["n"]
+                a["brier"]=a["brier_sum"]/a["n"]
+    (out/date/"calibration_audit.json").write_text(json.dumps({"date":date,"diagnostic_only":True,"candidate_subset_only":True,"groups":audit},ensure_ascii=False),encoding="utf-8")
