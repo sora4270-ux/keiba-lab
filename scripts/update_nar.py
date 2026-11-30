@@ -691,6 +691,29 @@ def trifecta_value_shadow(ordered, trifecta_market, timestamp, market_observed_a
     return result
 
 
+def longshot_value_shadow(ranked, quotes, min_odds, threshold=1.25, limit=3):
+    """Pre-lock, research-only high-odds cohort; no production ticket changes."""
+    if not isinstance(quotes, dict) or not quotes:
+        return {"status": "missing_quotes", "tickets": [], "min_odds": min_odds}
+    candidates = []
+    for ticket, probability in ranked:
+        quote = quotes.get(tuple(ticket))
+        if not isinstance(quote, (int, float)) or not math.isfinite(quote) or not min_odds <= quote < 1000000:
+            continue
+        if not isinstance(probability, (int, float)) or not math.isfinite(probability) or not 0 < probability <= 1:
+            continue
+        expected = probability * quote
+        if expected >= threshold:
+            candidates.append({"ticket": list(ticket), "official_odds": round(quote, 1),
+                               "model_probability": round(probability, 8),
+                               "model_return_multiple": round(expected, 3)})
+    candidates.sort(key=lambda row: (-row["model_return_multiple"], -row["model_probability"], row["ticket"]))
+    selected = candidates[:limit]
+    return {"status": "experimental_candidate" if selected else "below_threshold",
+            "min_odds": min_odds, "threshold": threshold, "tickets": [row["ticket"] for row in selected],
+            "evaluated": selected}
+
+
 def is_banei_venue(venue):
     return "帯広" in str(venue) or "ばんえい" in str(venue)
 
@@ -785,6 +808,16 @@ def forecast(race, timestamp, market=None, calibration=None, trio_market=None, m
         "strategy_v5": shadow,
         "trifecta_plan": plan,
         "trifecta_value_shadow": trifecta_shadow,
+        "longshot_value_shadow": {
+            "policy": "high_odds_research_v1",
+            "trio": longshot_value_shadow(podium_trios, trio_market if market_p and not banei else None, 50),
+            "trifecta": longshot_value_shadow(
+                [(ticket, p) for p, ticket in ordered],
+                trifecta_market if market_p and not banei and trifecta_shadow.get("reason") not in
+                ("official_trifecta_odds_missing", "official_trifecta_odds_stale", "official_trifecta_odds_time_invalid") else None,
+                100),
+            "observed_at": timestamp.isoformat(timespec="seconds"),
+        },
         "trifecta_purchase_decision": {"action": "skip", "reason": "shadow_not_validated",
                                         "production_tickets_unchanged": True},
         "banei_validation": {"is_banei": banei, "dedicated_model_validated": False,
@@ -1245,6 +1278,10 @@ def monthly_features(target, vintage):
 
 
 def selftest():
+    trial = longshot_value_shadow([((1, 2, 3), .03), ((2, 3, 4), .001), ((3, 4, 5), .2)],
+                                  {(1, 2, 3): 60., (2, 3, 4): 100., (3, 4, 5): 10.}, 50)
+    assert trial["tickets"] == [[1, 2, 3]] and trial["evaluated"][0]["model_return_multiple"] == 1.8
+    assert longshot_value_shadow([], None, 50)["status"] == "missing_quotes"
     # Verify exact-width headerless files and history identity/date handling.
     from recent_form import extended_features_on
     horse = [""] * 36
@@ -1616,7 +1653,7 @@ def verify_history_preserved(previous, updated):
         "simulation_model", "feature_validation", "top3", "top5", "ranking",
         "tickets", "trio_tickets", "trio_box_tickets",
         "trio_uncalibrated_tickets", "trifecta_diversified_tickets",
-        "trifecta_plan", "trio_value", "strategy_v5", "recent_trio",
+        "trifecta_plan", "trio_value", "strategy_v5", "recent_trio", "longshot_value_shadow",
         "market_at_lock", "entry_context_at_lock",
     )
     for row in before:
