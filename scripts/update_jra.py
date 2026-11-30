@@ -21,7 +21,7 @@ from trio_strategy import ticket_ranking, trifecta_plan
 JST = ZoneInfo("Asia/Tokyo")
 OUT = Path("data/auto/jra_predictions.json")
 VENUES = {"東京", "中山", "京都", "阪神", "中京", "新潟", "福島", "小倉", "札幌", "函館"}
-CUT_OFF = dt.timedelta(minutes=15)
+CUT_OFF = dt.timedelta(minutes=5)
 KEEP_DAYS = 21
 MAX_FEED_BYTES = 3 * 1024 * 1024
 
@@ -219,7 +219,7 @@ def update(payload, previous=None, now=None):
         "schema_version": 1, "scope": "JRA中央競馬のみ",
         "source": "契約済み・公開利用許諾済みJSONフィード（提供元を設定）",
         "status": "ready", "updated_at": now.isoformat(timespec="seconds"),
-        "method": "単勝オッズの市場支持率による近似。学習済みAIではありません。発走15分前より前の予想だけを固定。",
+        "method": "単勝オッズの市場支持率による近似。学習済みAIではありません。発走5分前より前の予想だけを固定。",
         "races": settled, "drafts": active, "schedule": calendar, "summary": summary,
     }
 
@@ -266,11 +266,11 @@ def selftest():
     assert len(first["drafts"]) == 1 and len(first["races"]) == 0
     before = update(source, first, now + dt.timedelta(minutes=43))
     assert before["drafts"][0]["predicted_at"] != first["drafts"][0]["predicted_at"]
-    after = update(source, before, now + dt.timedelta(minutes=50))
+    after = update(source, before, now + dt.timedelta(minutes=55))
     assert len(after["races"]) == 1 and len(after["drafts"]) == 0
     assert after["races"][0]["predicted_at"] == before["drafts"][0]["predicted_at"]
     assert after["races"][0]["locked_at"] == before["drafts"][0]["predicted_at"]
-    missed = update(source, now=now + dt.timedelta(minutes=50))
+    missed = update(source, now=now + dt.timedelta(minutes=55))
     assert not missed["races"] and not missed["drafts"], "No retrospective forecasts"
     results = {"races": [], "results": [{**race, "confirmed": True, "result": [1, 2, 3],
                                           "payouts": {"win": 300}}]}
