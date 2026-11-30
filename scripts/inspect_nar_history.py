@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Print non-sensitive NAR history diagnostics; never rewrite predictions."""
 import json
+import math
 import datetime as dt
 from pathlib import Path
 
@@ -92,6 +93,64 @@ def daily_audit(data):
     }
 
 
+def contextual_accuracy(data):
+    """Compare the two frozen probability vectors on exactly the same races."""
+    from collections import Counter
+    counts = Counter(r.get("id") for r in data["races"] if isinstance(r, dict))
+    groups = {}
+    skipped = Counter()
+    for r in data["races"]:
+        try:
+            if counts[r["id"]] != 1 or r.get("result_alternatives"):
+                skipped["duplicate_or_dead_heat"] += 1
+                continue
+            s = r["feature_validation"]["contextual_form"]
+            if s["version"] != "contextual_form_v1" or s["status"] != "ready":
+                skipped["not_ready"] += 1
+                continue
+            start, cutoff, predicted, locked, settled = [
+                dt.datetime.fromisoformat(r[k]) for k in
+                ("start_at", "cutoff_at", "predicted_at", "locked_at", "settled_at")]
+            if not all(x.utcoffset() is not None for x in (start, cutoff, predicted, locked, settled)):
+                raise ValueError("naive timestamp")
+            if not predicted <= locked < cutoff == start - dt.timedelta(minutes=15) <= start <= settled:
+                raise ValueError("invalid chronology")
+            rows = s["probabilities"]
+            ids = [x["no"] for x in rows]
+            result = r["result"]
+            if len(result) != 3 or len(set(result)) != 3 or len(ids) < 3 or len(set(ids)) != len(ids):
+                raise ValueError("invalid identities")
+            if not set(result).issubset(ids) or set(ids) != {x["no"] for x in r["ranking"]}:
+                skipped["unranked_result"] += 1
+                continue
+            values = {}
+            for model in ("baseline", "candidate"):
+                p = [float(x[model]) for x in rows]
+                if not all(math.isfinite(v) and 0 <= v <= 1 for v in p) or abs(sum(p)-1) > 1e-6:
+                    raise ValueError("invalid probabilities")
+                top = ids[min(range(len(ids)), key=lambda i: (-p[i], ids[i]))]
+                values[model] = (int(top == result[0]), int(top in result),
+                                 -math.log(max(p[ids.index(result[0])], 1e-10)))
+            for key in ("all", "venue:" + r["venue"], "market:" + ("present" if s["market_available"] else "missing")):
+                g = groups.setdefault(key, {"races": 0, "baseline": [0, 0, 0.], "candidate": [0, 0, 0.]})
+                g["races"] += 1
+                for model, metrics in values.items():
+                    g[model] = [a+b for a,b in zip(g[model], metrics)]
+        except (KeyError, TypeError, ValueError, IndexError, AttributeError, OverflowError):
+            skipped["missing_or_invalid"] += 1
+    report = {}
+    for key, g in groups.items():
+        n = g["races"]
+        report[key] = {"races": n}
+        for model in ("baseline", "candidate"):
+            win, top3, loss = g[model]
+            report[key][model] = {"win_rate_pct": round(100*win/n, 2),
+                                  "top3_rate_pct": round(100*top3/n, 2),
+                                  "log_loss": round(loss/n, 6)}
+    return {"groups": report, "skipped": dict(skipped),
+            "note": "Prospective paired accuracy diagnostics only; timestamp checks are not independent authentication. No automatic promotion or ROI claim."}
+
+
 def inspect(path=PATH):
     if not path.exists():
         return {"status": "missing", "bytes": 0, "frozen_count": None}
@@ -111,5 +170,7 @@ def inspect(path=PATH):
 if __name__ == "__main__":
     meta = inspect()
     if meta["status"] == "valid":
-        meta["daily_audit"] = daily_audit(json.loads(PATH.read_text(encoding="utf-8")))
+        data = json.loads(PATH.read_text(encoding="utf-8"))
+        meta["daily_audit"] = daily_audit(data)
+        meta["contextual_accuracy"] = contextual_accuracy(data)
     print(json.dumps(meta, ensure_ascii=False))
