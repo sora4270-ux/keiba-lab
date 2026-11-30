@@ -102,7 +102,7 @@ def enrich_headerless_rows(rows, kind):
     """Map only documented columns in exact-width official NAR schemas."""
     schemas = {
         "horselist": (36, {
-            0:"競馬場", 1:"競走年月日", 2:"レース番号", 5:"馬番",
+            0:"競馬場", 1:"競走年月日", 2:"レース番号", 3:"枠番", 5:"馬番",
             6:"馬名", 10:"生年月日", 16:"負担重量", 17:"騎手成績",
             22:"馬体重", 23:"馬体重増減", 24:"全成績",
             27:"当競馬場成績", 28:"うち当距離成績", 31:"着順", 32:"タイム",
@@ -187,8 +187,10 @@ def parse_races(tables):
         if not no or no < 1 or no > 30 or not name:
             continue
         # Critical: result columns are NEVER used to predict.
+        frame_no = as_int(cell(row, fields, "枠番"))
         horse = {
             "no": no,
+            "frame_no": frame_no if frame_no is not None and 1 <= frame_no <= 8 else None,
             "name": name[:60],
             "history_key": horse_key(fields),
             "overall": stats(cell(row, fields, "全成績", idx=24)),
@@ -723,6 +725,7 @@ def forecast(race, timestamp, market=None, calibration=None, trio_market=None, m
     # contenders by their chance of making the podium.
     ranked[1:] = sorted(ranked[1:], key=lambda i: (-podium[horses[i]["no"]], -probs[i], horses[i]["no"]))
     ranking = [{"no": horses[i]["no"], "name": horses[i]["name"],
+                **({"frame_no": horses[i]["frame_no"]} if horses[i].get("frame_no") is not None else {}),
                 "win_probability": round(probs[i], 6),
                 "place_weight": round(place[i], 10), "show_weight": round(show[i], 10),
                 "podium_probability": round(podium[horses[i]["no"]], 6),
@@ -1246,12 +1249,13 @@ def selftest():
     from recent_form import extended_features_on
     horse = [""] * 36
     horse[0], horse[1], horse[2], horse[5], horse[6], horse[10] = "大井", "20261101", "1", "1", "TEST", "20200301"
-    horse[16], horse[31], horse[32] = "56", "1", "1010"
+    horse[3], horse[16], horse[31], horse[32] = "3", "56", "1", "1010"
     race_row = [""] * 66
     race_row[0], race_row[1], race_row[2], race_row[23], race_row[25] = "大井", "20261101", "1", "1200", "良"
     race_row[50], race_row[53], race_row[58], race_row[61] = "1角", "4角", "1,2,3", "1,2,3"
     tables = {"horselist": enrich_headerless_rows([(horse,{})], "horselist"),
               "racelist": enrich_headerless_rows([(race_row,{})], "racelist")}
+    assert tables["horselist"][0][1]["枠番"] == "3"
     ident = horse_key(tables["horselist"][0][1])
     assert ident == "TEST\t20200301"
     history, details = {}, {}
