@@ -260,6 +260,8 @@ if __name__ == "__main__":
         from nar_context_validation import report as context_report
         meta["context_feature_validation"] = context_report(data)
         meta["source_updated_at"] = data.get("updated_at")
+        meta["refresh_diagnostics"] = data.get("refresh_diagnostics")
+        meta["odds_feed"] = data.get("odds_feed")
         meta["feature_coverage"] = feature_coverage(data)
         meta["market_benchmark"] = market_benchmark(data)
     import argparse
