@@ -98,6 +98,30 @@ def cell(row, mapped, *aliases, idx=None):
     return row[idx].strip() if idx is not None and len(row) > idx else ""
 
 
+def enrich_headerless_rows(rows, kind):
+    """Map only documented columns in exact-width official NAR schemas."""
+    schemas = {
+        "horselist": (36, {
+            0:"競馬場", 1:"競走年月日", 2:"レース番号", 5:"馬番",
+            6:"馬名", 10:"生年月日", 16:"負担重量", 17:"騎手成績",
+            22:"馬体重", 23:"馬体重増減", 24:"全成績",
+            27:"当競馬場成績", 28:"うち当距離成績", 31:"着順", 32:"タイム",
+        }),
+        "racelist": (66, {
+            0:"競馬場", 1:"競走年月日", 2:"レース番号", 3:"発走時刻",
+            23:"距離", 24:"天候", 25:"馬場",
+            **{50+i:f"コーナー名称{i+1}" for i in range(8)},
+            **{58+i:f"コーナー通過順{i+1}" for i in range(8)},
+        }),
+    }
+    if kind not in schemas:
+        return rows
+    width, columns = schemas[kind]
+    return [(row, {name:row[i].strip() for i,name in columns.items()}
+             if not mapped and len(row) == width else mapped)
+            for row,mapped in rows]
+
+
 def load_zip_tables(zip_data):
     if len(zip_data) > MAX_DOWNLOAD:
         raise ValueError("ダウンロードファイルの容量が上限を超えました")
@@ -109,7 +133,7 @@ def load_zip_tables(zip_data):
                 continue
             kind = next((x for x in ("racelist", "horselist", "payback") if x in name), None)
             if kind:
-                tables[kind] = parse_csv_bytes(z.read(member))
+                tables[kind] = enrich_headerless_rows(parse_csv_bytes(z.read(member)), kind)
     if "racelist" not in tables or "horselist" not in tables:
         raise ValueError("公式ZIPにレース一覧・出馬表CSVがありません")
     return tables
@@ -1183,7 +1207,7 @@ def fetch_daily_zip(url=BASE_URL, max_download=MAX_DOWNLOAD):
 
 def monthly_features(target, vintage):
     cache_dir = Path(os.environ.get("RUNNER_TEMP") or tempfile.gettempdir()) / "keiba-form-v2"
-    cache = cache_dir / f"{target}-{vintage}.json"
+    cache = cache_dir / f"schema3-{target}-{vintage}.json"
     try:
         return json.loads(cache.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -1218,6 +1242,26 @@ def monthly_features(target, vintage):
 
 
 def selftest():
+    # Verify exact-width headerless files and history identity/date handling.
+    from recent_form import extended_features_on
+    horse = [""] * 36
+    horse[0], horse[1], horse[2], horse[5], horse[6], horse[10] = "大井", "20261101", "1", "1", "TEST", "20200301"
+    horse[16], horse[31], horse[32] = "56", "1", "1010"
+    race_row = [""] * 66
+    race_row[0], race_row[1], race_row[2], race_row[23], race_row[25] = "大井", "20261101", "1", "1200", "良"
+    race_row[50], race_row[53], race_row[58], race_row[61] = "1角", "4角", "1,2,3", "1,2,3"
+    tables = {"horselist": enrich_headerless_rows([(horse,{})], "horselist"),
+              "racelist": enrich_headerless_rows([(race_row,{})], "racelist")}
+    ident = horse_key(tables["horselist"][0][1])
+    assert ident == "TEST\t20200301"
+    history, details = {}, {}
+    history_runs(tables, history, details)
+    run = extended_features_on(details, "2026-11-02")[ident][0]
+    assert run["score"] == 1 and run["early_position"] == 1 and run["distance"] == 1200
+    assert run["condition"] == "良" and run["weight_kg"] == 56
+    assert ident not in extended_features_on(details, "2026-11-01")
+    assert enrich_headerless_rows([(horse[:-1], {})], "horselist")[0][1] == {}
+    assert enrich_headerless_rows([(horse, {"馬名":"NAMED"})], "horselist")[0][1] == {"馬名":"NAMED"}
     assert parse_body_weight("４８０（＋６）") == (480, 6)
     assert parse_body_weight("480", "-4") == (480, -4)
     assert parse_body_weight("480", "0") == (480, 0)
