@@ -156,3 +156,41 @@ for scope,bands in periods["retrospective"].items():
     "diagnostic_only":True,"candidate_subset_only":True,
     "retrospective_previously_inspected":True,"comparison":comparison
 },ensure_ascii=False),encoding="utf-8")
+
+# Market inverse-odds benchmark: diagnostic only, not normalized probabilities.
+market_audit={}
+for date, rows in sorted(groups.items()):
+    for row in rows:
+        result=row.get("result") or []
+        if len(result)!=3:
+            continue
+        value=row.get("trio_value") or {}
+        try:
+            observed=dt.datetime.fromisoformat(value["observed_at"])
+            locked=dt.datetime.fromisoformat(row["locked_at"])
+            cutoff=dt.datetime.fromisoformat(row["cutoff_at"])
+            if not (observed<=locked<cutoff and locked-observed<=dt.timedelta(minutes=15)):
+                continue
+        except (KeyError,TypeError,ValueError):
+            continue
+        actual=tuple(sorted(result))
+        venue=row.get("venue","unknown")
+        for x in value.get("evaluated",[]):
+            p=x.get("model_probability")
+            o=x.get("official_trio_odds")
+            t=x.get("ticket")
+            if not isinstance(p,(int,float)) or not math.isfinite(p) or not 0<=p<=1 or not isinstance(o,(int,float)) or not math.isfinite(o) or o<1 or not isinstance(t,list) or len(t)!=3:
+                continue
+            y=int(tuple(sorted(t))==actual)
+            band="under_20" if o<20 else "20_to_50" if o<50 else "50_plus"
+            for scope in ("all","date:"+date,"venue:"+venue):
+                for label in ("all_bands",band):
+                    a=market_audit.setdefault(scope,{}).setdefault(label,dict(n=0,ai_error=0.,market_error=0.))
+                    a["n"]+=1
+                    a["ai_error"]+=(p-y)**2
+                    a["market_error"]+=(1/o-y)**2
+for bands in market_audit.values():
+    for a in bands.values():
+        a["ai_brier"]=a["ai_error"]/a["n"]
+        a["market_inverse_odds_brier"]=a["market_error"]/a["n"]
+(out/"market_benchmark_audit.json").write_text(json.dumps({"diagnostic_only":True,"candidate_subset_only":True,"market_not_normalized":True,"groups":market_audit},ensure_ascii=False),encoding="utf-8")
