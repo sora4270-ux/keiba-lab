@@ -46,6 +46,15 @@ class BacktestTests(unittest.TestCase):
         self.assertTrue(all(not valid_record(r) for r in (late,wrong,reverse)))
         self.assertEqual(backtest([a,a])["eligible"],1)
         self.assertEqual(backtest([a,dict(a,result=[2,3,1])])["eligible"],0)
+    def test_current_five_minute_deadline(self):
+        r = record()
+        r.update(cutoff_at="2026-11-19T11:55:00+09:00",
+                 predicted_at="2026-11-19T11:52:00+09:00",
+                 locked_at="2026-11-19T11:53:00+09:00")
+        self.assertTrue(valid_record(r))
+        self.assertFalse(valid_record(dict(r, locked_at=r["cutoff_at"])))
+        self.assertFalse(valid_record(dict(r, cutoff_at="2026-11-19T11:56:00+09:00")))
+
     def test_date_split_and_venue_counts(self):
         a,b=record(),record("2026-11-20")
         x=backtest([a,b])
