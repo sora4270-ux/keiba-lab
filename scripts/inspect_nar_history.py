@@ -62,10 +62,22 @@ def daily_audit(data):
         if isinstance(result, list) and len(result) == 3 and len(set(str(x) for x in result)) == 3:
             g["result_present"] += 1
             payouts = r.get("payouts")
-            if not isinstance(payouts, dict) or not all(
-                isinstance(payouts.get(k), (int, float)) and not isinstance(payouts.get(k), bool)
-                and payouts[k] > 0 for k in ("win", "quinella", "exacta", "trio", "trifecta")
-            ):
+            payouts = payouts if isinstance(payouts, dict) else {}
+            alternatives = r.get("result_alternatives") or [result]
+            ticket_payouts = r.get("payouts_by_ticket") or {}
+            def positive(x):
+                return isinstance(x, (int, float)) and not isinstance(x, bool) and x > 0
+            def complete(bet, width, unordered=False):
+                keys = {"-".join(map(str, sorted(o[:width]) if unordered else o[:width]))
+                        for o in alternatives if isinstance(o, list) and len(o) == 3}
+                if not keys:
+                    return False
+                amounts = ticket_payouts.get(bet, {})
+                if bet in ticket_payouts:
+                    return isinstance(amounts, dict) and all(positive(amounts.get(k)) for k in keys)
+                return len(keys) == 1 and positive(payouts.get(bet))
+            if not all(complete(*spec) for spec in (
+                    ("win",1), ("quinella",2,True), ("exacta",2), ("trio",3,True), ("trifecta",3))):
                 g["payout_missing"] += 1
         else:
             g["result_missing"] += 1
