@@ -24,7 +24,7 @@ assert.ok(html.includes("const shown=mode==='results'?finished.slice(0,60):"));
 assert.ok(html.includes("const displayed=forecastResultRows(records,mode)"));
 assert.ok(html.includes("const mode=$('nar-view-mode').value"));
 assert.ok(html.includes("const mode=$('jra-view-mode').value"));
-assert.ok(html.includes("const FORECAST_LOCK_MINUTES=15;"));
+assert.ok(html.includes("const FORECAST_LOCK_MINUTES=5;"));
 console.log('PASS: NAR and JRA forecast/result mode selection and result-only filtering');
 
 const resultTable=new Function('esc',html.slice(html.indexOf('function resultOrderHtml('),html.indexOf('function trioTokens('))+';return resultOrderHtml;')(String);
