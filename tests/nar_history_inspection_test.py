@@ -93,6 +93,19 @@ class HistoryInspectionTests(unittest.TestCase):
         self.assertEqual(g["cutoff_15m"], 1)
         self.assertEqual(g["invalid_timestamps"], 2)
 
+    def test_dead_heat_payout_map_coverage(self):
+        r = {"id":"tie", "date":"2026-12-01", "venue":"金沢",
+             "result":[5,10,2], "result_alternatives":[[5,10,2],[10,5,2]],
+             "payouts_by_ticket":{"win":{"5":100,"10":120},
+                  "quinella":{"5-10":290},"exacta":{"5-10":290,"10-5":330},
+                  "trio":{"2-5-10":370},"trifecta":{"5-10-2":670,"10-5-2":860}}}
+        g = daily_audit({"races":[r]})["by_date_venue"][0]
+        self.assertEqual(g["dead_heat"], 1)
+        self.assertEqual(g["result_present"], 1)
+        self.assertEqual(g["payout_missing"], 0)
+        incomplete = dict(r, payouts_by_ticket={**r["payouts_by_ticket"], "win":{"5":100}})
+        self.assertEqual(daily_audit({"races":[incomplete]})["by_date_venue"][0]["payout_missing"], 1)
+
     def test_daily_audit_handles_missing_timestamps(self):
         result = daily_audit({"races": [{"id": "nar-a", "date": "2026-11-30", "venue": "帯広"}]})
         self.assertEqual(result["by_date_venue"][0]["invalid_timestamps"], 1)
