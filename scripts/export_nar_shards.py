@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 from collections import defaultdict
 import hashlib
+import math
 
 root = Path("data/auto")
 source = root / "nar_predictions.json"
@@ -32,19 +33,31 @@ for date, rows in sorted(groups.items()):
     stats = {}
     def add(mode, tickets, row):
         result = row.get("result")
-        payout = (row.get("payouts") or {}).get("trio")
-        if not isinstance(result, list) or len(result) != 3 or not isinstance(payout, (int,float)) or payout <= 0:
+        if not isinstance(result, list) or len(result) != 3 or len(set(result)) != 3:
+            return
+        alternatives = row.get("result_alternatives") or [result]
+        winning = {tuple(sorted(t)) for t in alternatives
+                   if isinstance(t,list) and len(t)==3 and len(set(t))==3}
+        if not winning or any(not isinstance(t,list) or len(t)!=3 or len(set(t))!=3 for t in alternatives):
+            return
+        if row.get("result_alternatives"):
+            amounts = (row.get("payouts_by_ticket") or {}).get("trio") or {}
+            payouts = {t: amounts.get("-".join(map(str,t))) for t in winning}
+        else:
+            payouts = {tuple(sorted(result)): (row.get("payouts") or {}).get("trio")}
+        if any(type(p) not in (int,float) or not math.isfinite(p) or p<=0 for p in payouts.values()):
             return
         keys = {tuple(sorted(t)) for t in (tickets or []) if isinstance(t,list) and len(t)==3 and len(set(t))==3}
         if not keys:
             return
-        hit = tuple(sorted(result)) in keys
+        hit = bool(winning & keys)
+        returned = sum(payouts[t] for t in winning & keys)
         for scope in ("all", row.get("venue","unknown")):
             s = stats.setdefault(scope, {}).setdefault(mode, dict(races=0,hits=0,stake=0,returns=0))
             s["races"] += 1
             s["hits"] += int(hit)
             s["stake"] += 100*len(keys)
-            s["returns"] += payout if hit else 0
+            s["returns"] += returned
     for row in rows:
         add("baseline",row.get("trio_tickets"),row)
         add("box",row.get("trio_box_tickets"),row)
