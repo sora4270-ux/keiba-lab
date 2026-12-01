@@ -2301,13 +2301,20 @@ function narHealthText(record,now=Date.now()){
  const jst=new Date(now+9*3600000),hour=jst.getUTCHours();
  const open=Date.UTC(jst.getUTCFullYear(),jst.getUTCMonth(),jst.getUTCDate(),6)-9*3600000;
  const stale=hour>=6&&hour<23&&now-Math.max(Date.parse(record.completed_at),open)>30*60000;
+ const lastSuccess=Date.parse(record.last_success_at);
+ const successAge=hour>=6&&hour<23?now-Math.max(Number.isFinite(lastSuccess)?lastSuccess:open,open):0;
+ const today=jst.toISOString().slice(0,10),gap=record.success_gap;
+ const gapText=gap?.date_jst===today&&Number.isFinite(gap.max_gap_seconds)&&Number.isInteger(gap.gaps_over_15m)
+  ?' ／ 本日の成功間隔（観測分）：最長 '+Math.ceil(gap.max_gap_seconds/60)+'分・15分超 '+gap.gaps_over_15m+'回':'';
+
  let state=record.status==='failed'?'取得失敗・連続 '+record.consecutive_failures+'回':
   record.content_changed?'取得成功・データ変更あり':'取得成功・データ変更なし';
  if(stale)state+=' ／ ⚠ 稼働記録が30分以上届いていません';
  else if(hour<6||hour>=23)state+=' ／ 定期取得の時間外（6〜23時）';
+ if(successAge>15*60000)state+=' ／ ⚠ 最終成功から15分超・データ鮮度に注意';
  if(record.status==='success'&&record.odds_status!=='available')state+=' ／ オッズは'+(record.odds_status==='empty'?'配信内に有効データなし':'未取得・未確認');
  return '更新処理：'+state+'。最終取得試行：'+stamp(record.last_attempt_at)+' ／ 最終成功：'+stamp(record.last_success_at)+
-  (record.last_failure_at?' ／ 最終失敗：'+stamp(record.last_failure_at):'')+'。予想データの変更時刻とは別の記録です。';
+  (record.last_failure_at?' ／ 最終失敗：'+stamp(record.last_failure_at):'')+gapText+'。予想データの変更時刻とは別の記録です。';
 }
 async function narHealthRefresh(){
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),10000);
