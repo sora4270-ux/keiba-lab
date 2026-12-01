@@ -118,7 +118,8 @@ function raceInsightHtml(record, source = 'NAR') {
     research.push('12頭以下（少頭数仮説・未検証）');
   if (covered === entries.length && styles['逃げ'].length === 1)
     research.push('逃げ脚質1頭（単騎逃げを保証しません）');
-  const fullMarket = oddsSorted.length === entries.length && !oddsSorted.some(x => x.retained) &&
+  const fullMarket = Number.isInteger(verifiedFieldSize) && verifiedFieldSize === entries.length &&
+    oddsSorted.length === entries.length && !oddsSorted.some(x => x.retained) &&
     new Set(entries.map(x => x.no)).size === entries.length &&
     oddsSorted.filter(x => x.odd === oddsSorted[0]?.odd).length === 1;
   const favorite = fullMarket ? oddsSorted[0] : null;
