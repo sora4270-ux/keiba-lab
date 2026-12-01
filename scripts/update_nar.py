@@ -961,11 +961,16 @@ def settled_orders(horses):
     for horse in horses:
         if horse["rank"] in ranked:
             ranked[horse["rank"]].append(horse["no"])
-    # A shared third place yields one official combination per tied horse.
-    # First/second-place ties still need separate verification rules.
-    if len(ranked[1]) != 1 or len(ranked[2]) != 1:
+    # Competition ranking: 1,1,3 or 1,2,2. Preserve every possible order.
+    # Require the expected skipped rank; never invent a missing finisher.
+    first, second, third = (sorted(ranked[i]) for i in (1, 2, 3))
+    if len(first) == 2 and not second and len(third) == 1:
+        return [list(pair) + third for pair in itertools.permutations(first)]
+    if len(first) == 1 and len(second) == 2 and not third:
+        return [first + list(pair) for pair in itertools.permutations(second)]
+    if len(first) != 1 or len(second) != 1:
         return []
-    return [ranked[1] + ranked[2] + [no] for no in sorted(ranked[3])]
+    return [first + second + [no] for no in third]
 
 
 def frozen_trio_tickets(pred):
@@ -1011,9 +1016,9 @@ def settle(pred, result, now, alternatives=()):
     pred["settled_at"] = now.isoformat(timespec="seconds")
     value_tickets = [sorted(t) for t in (pred.get("trio_value") or {}).get("tickets", [])]
     pred["hits"] = {
-        "win": guessed[0] == a,
-        "quinella": same_pair(guessed[:2], [a, b]),
-        "exacta": guessed[:2] == [a, b],
+        "win": any(guessed[0] == order[0] for order in orders),
+        "quinella": any(same_pair(guessed[:2], order[:2]) for order in orders),
+        "exacta": any(guessed[:2] == order[:2] for order in orders),
         "trio": any(same_pair(guessed, order) for order in orders),
         "trio_multi": any(trio_multi_hit(pred, order) for order in orders),
         "trio_value": any(sorted(order) in value_tickets for order in orders),
@@ -1171,6 +1176,11 @@ def update_data(races, now, previous, paybacks=None, odds_index=None, trio_index
         orders = settled_orders(race["horses"])
         order = orders[0] if orders else None
         alternatives = orders if len(orders) > 1 else []
+        # For first/second-place dead heats require official ordered payout evidence
+        # for every alternative before publishing a settled result.
+        if alternatives and len({tuple(x[:2]) for x in alternatives}) > 1:
+            if not all("trifecta" in official_payouts(paybacks, race, x) for x in alternatives):
+                order = None
         if order and settle(record, order, now, alternatives):
             settled += 1
         record = entries[ident]
@@ -1191,9 +1201,13 @@ def update_data(races, now, previous, paybacks=None, odds_index=None, trio_index
                 record["wide_payouts"] = wide
             if record.get("result_alternatives"):
                 by_ticket = {}
+                early_tie = len({tuple(x[:2]) for x in record["result_alternatives"]}) > 1
                 for actual in record["result_alternatives"]:
                     amounts = official_payouts(paybacks, race, actual)
-                    for bet, ticket in (("trio", sorted(actual)), ("trifecta", actual)):
+                    specs = [("trio", sorted(actual)), ("trifecta", actual)]
+                    if early_tie:
+                        specs += [("win", actual[:1]), ("quinella", sorted(actual[:2])), ("exacta", actual[:2])]
+                    for bet, ticket in specs:
                         if bet in amounts:
                             by_ticket.setdefault(bet, {})["-".join(map(str, ticket))] = amounts[bet]
                 old_by_ticket = record.get("payouts_by_ticket") or {}
@@ -1203,7 +1217,7 @@ def update_data(races, now, previous, paybacks=None, odds_index=None, trio_index
                 if combined != old_by_ticket:
                     record["payouts_by_ticket"] = combined
                     payout_updated += 1
-                verified = {bet: amount for bet, amount in verified.items() if bet not in ("trio", "trifecta")}
+                verified = {} if early_tie else {bet: amount for bet, amount in verified.items() if bet not in ("trio", "trifecta")}
             if verified:
                 old_amounts = record.get("payouts") or {}
                 if any(old_amounts.get(k) != v for k, v in verified.items()):
@@ -1463,6 +1477,29 @@ def selftest():
         "1-2": 360, "1-3": 540, "1-4": 590, "2-3": 680, "2-4": 740}
     assert tied["summary"]["trio_multi"] == 100
     assert update_data([tied_race], late, tied, tie_paybacks)[2:] == (0, 0)
+    # Regression: first-place dead heat (1,1,3) and second-place (1,2,2).
+    first_tie = {**races[0], "horses": [
+        {**h, "rank": {1:1, 2:1, 3:3}.get(h["no"], 4)} for h in races[0]["horses"]]}
+    assert settled_orders(first_tie["horses"]) == [[1,2,3],[2,1,3]]
+    assert settled_orders([{"no":1,"rank":1},{"no":2,"rank":2},{"no":3,"rank":2}]) == [[1,2,3],[1,3,2]]
+    assert settled_orders([{"no":1,"rank":1},{"no":2,"rank":1},{"no":3,"rank":2}]) == []
+    reversed_payrow = payrow.copy()
+    for pos, value in {4:2, 5:650, 28:2, 29:1, 30:2100,
+                       49:2, 50:1, 51:3, 52:17000}.items():
+        reversed_payrow[pos] = str(value)
+    both = payback_index({"payback":[(payrow,{}),(reversed_payrow,{})]})
+    pending = {**pre, "result":None, "payouts":{}, "tickets":[[2,1,3]],
+               "trio_tickets":[[1,2,3]]}
+    assert update_data([first_tie], late, {"races":[pending]}, paybacks)[2] == 0
+    resolved, _, resolved_count, _ = update_data([first_tie], late, {"races":[pending]}, both)
+    assert resolved_count == 1
+    rr = resolved["races"][0]
+    assert rr["result_alternatives"] == [[1,2,3],[2,1,3]]
+    assert rr["hits"]["trifecta"] and rr["hits"]["trio_multi"]
+    assert rr["payouts_by_ticket"]["win"] == {"1":430,"2":650}
+    assert rr["payouts_by_ticket"]["exacta"] == {"1-2":1420,"2-1":2100}
+    assert rr["payouts_by_ticket"]["trifecta"] == {"1-2-3":14820,"2-1-3":17000}
+    assert not rr.get("payouts")
     old = dict(pre)
     old.pop("trio_tickets")
     assert len(frozen_trio_tickets(old)) >= 1
