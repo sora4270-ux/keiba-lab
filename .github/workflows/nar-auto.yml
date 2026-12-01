@@ -9,6 +9,9 @@ on:
       - 'scripts/record_nar_frozen_ledger.py'
       - 'tests/nar_frozen_ledger_test.py'
       - 'tests/refresh_health_test.py'
+      - 'tests/refresh-health.test.cjs'
+      - 'scripts/backtest_nar_features.py'
+      - 'tests/nar_historical_backtest_test.py'
       - 'scripts/recent_form.py'
       - 'scripts/odds_encoding.py'
       - 'scripts/trio_strategy.py'
@@ -95,6 +98,8 @@ jobs:
       - name: Self-test (no external services)
         run: |
           python -m unittest discover -s tests -p 'refresh_health_test.py'
+          python -m unittest discover -s tests -p 'nar_historical_backtest_test.py'
+          node tests/refresh-health.test.cjs
           python -m unittest discover -s tests -p 'nar_history_integrity_test.py'
           python -m unittest discover -s tests -p 'nar_history_inspection_test.py'
           python -m unittest discover -s tests -p 'nar_frozen_history_guard_test.py'
