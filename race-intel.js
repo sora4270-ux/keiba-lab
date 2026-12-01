@@ -111,6 +111,21 @@ function raceInsightHtml(record, source = 'NAR') {
       (overseasNeedsReview ? ' 海外調教馬の実績が未検証のため、国内戦績不足を弱さとみなさず評価保留してください。' : '') +
       ' 見送りも選択肢です。'
     ) + '</p>';
+  // Descriptive research flags only: never modify frozen prediction or imply profit.
+  const research = [];
+  const verifiedFieldSize = Number(record.field_size ?? record.runner_count ?? record.horse_count);
+  if (Number.isInteger(verifiedFieldSize) && verifiedFieldSize === entries.length && entries.length <= 12)
+    research.push('12頭以下（少頭数仮説・未検証）');
+  if (covered === entries.length && styles['逃げ'].length === 1)
+    research.push('逃げ脚質1頭（単騎逃げを保証しません）');
+  const fullMarket = oddsSorted.length === entries.length && !oddsSorted.some(x => x.retained) &&
+    new Set(entries.map(x => x.no)).size === entries.length &&
+    oddsSorted.filter(x => x.odd === oddsSorted[0]?.odd).length === 1;
+  const favorite = fullMarket ? oddsSorted[0] : null;
+  if (favorite && favorite.popularity === 1 && favorite.odd < 2 && favorite.predictedRank > 1)
+    research.push('単勝1倍台の1番人気と予想首位が不一致（過剰人気とは断定できません）');
+  const researchHtml = research.length ? '<details class="intel-all"><summary>検証用の条件メモ</summary><p class="pace-note">' +
+    esc(research.join(' ／ ')) + '。過去データでの検証前の仮説です。買い目や予想順位は変更しません。</p></details>' : '';
   const savedAt = observedMarket?.updated_at ? new Date(observedMarket.updated_at).toLocaleString('ja-JP', {timeZone:'Asia/Tokyo'}) : '予想保存・入力時点';
   const label = source === 'NAR'
     ? ('地方競馬公式の単勝オッズ' + (observedMarket.snapshotOnly ? '（予想時点の保存値）' : '')) :
@@ -118,7 +133,7 @@ function raceInsightHtml(record, source = 'NAR') {
   return '<div class="race-intel"><div class="race-intel-head"><span>🏁 展開予想・単勝オッズ・人気順</span><span class="pace-tag">' +
     esc(pace) + '</span></div><p class="pace-note">' + esc(paceText + topGap) +
     '<small>脚質からの簡易判断。騎手の作戦や実際のペースを予測できるとは限りません。</small></p>' +
-    axisCaution + '<div class="intel-cols"><div class="intel-col"><h4>◎ 予想上位</h4>' + predicted +
+    axisCaution + researchHtml + '<div class="intel-cols"><div class="intel-col"><h4>◎ 予想上位</h4>' + predicted +
     '</div><div class="intel-col"><h4>★ 人気順</h4>' + popular + '</div></div>' + complete +
     '<div class="intel-foot">' + esc(label + ' ／ ' + savedAt) +
     '。オッズは変動します。保存済みの予想や買い目には反映しません。</div></div>';
