@@ -75,6 +75,24 @@ class HistoryInspectionTests(unittest.TestCase):
         self.assertEqual(g["market_missing"], 1)
         self.assertEqual(json.dumps(data), before)
 
+    def test_five_and_fifteen_minute_cutoffs(self):
+        base = dict(id="legacy", date="2026-11-30", venue="大井",
+                    start_at="2026-11-30T16:00:00+09:00",
+                    cutoff_at="2026-11-30T15:45:00+09:00",
+                    predicted_at="2026-11-30T15:40:00+09:00",
+                    locked_at="2026-11-30T15:40:00+09:00")
+        current = dict(base, id="current", cutoff_at="2026-11-30T15:55:00+09:00",
+                       predicted_at="2026-11-30T15:53:00+09:00",
+                       locked_at="2026-11-30T15:53:00+09:00")
+        wrong = dict(current, id="wrong", cutoff_at="2026-11-30T15:56:00+09:00")
+        late = dict(current, id="late", locked_at=current["cutoff_at"],
+                    predicted_at=current["cutoff_at"])
+        g = daily_audit({"races":[base,current,wrong,late]})["by_date_venue"][0]
+        self.assertEqual(g["valid_prelock"], 2)
+        self.assertEqual(g["cutoff_5m"], 1)
+        self.assertEqual(g["cutoff_15m"], 1)
+        self.assertEqual(g["invalid_timestamps"], 2)
+
     def test_daily_audit_handles_missing_timestamps(self):
         result = daily_audit({"races": [{"id": "nar-a", "date": "2026-11-30", "venue": "帯広"}]})
         self.assertEqual(result["by_date_venue"][0]["invalid_timestamps"], 1)
