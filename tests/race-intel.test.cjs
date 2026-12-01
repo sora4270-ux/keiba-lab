@@ -122,3 +122,11 @@ const calibrated = render({ranking:[
 assert.match(calibrated,/固定軸の校正・期待値は別途検証/);
 
 console.log('PASS: race pace, predictions, win odds, market popularity and XSS');
+
+// Research flags require verified complete data and never change saved ranking.
+const researchRecord={field_size:3,ranking:[{no:1,name:'A',win_probability:.5,runningStyle:'逃げ'},{no:2,name:'B',win_probability:.3,runningStyle:'先行'},{no:3,name:'C',win_probability:.2,runningStyle:'差し'}],market:{horses:[{no:1,odds:3,popularity:2},{no:2,odds:1.5,popularity:1},{no:3,odds:7,popularity:3}]}};
+const before=JSON.stringify(researchRecord);
+assert.match(render(researchRecord,'NAR'),/予想首位が不一致/);
+assert.match(render(researchRecord,'NAR'),/逃げ脚質1頭/);
+assert.doesNotMatch(render({...researchRecord,field_size:4},'NAR'),/予想首位が不一致/);
+assert.equal(JSON.stringify(researchRecord),before);
