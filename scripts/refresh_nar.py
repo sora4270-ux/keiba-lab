@@ -14,6 +14,48 @@ def timestamp():
     return dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds')
 
 
+def observed_gap(previous, completed, success):
+    """Track completed-success gaps during the JST 06:00–23:00 window.
+
+    Counts observed gaps, not scheduled events or proven downtime. Do not
+    double-count failures or include overnight scheduled downtime.
+    """
+    try:
+        now = dt.datetime.fromisoformat(completed)
+        if now.utcoffset() is None:
+            raise ValueError("naive completion")
+        now = now.astimezone(dt.timezone(dt.timedelta(hours=9)))
+    except (TypeError, ValueError):
+        return None
+    day = now.date().isoformat()
+    old = previous.get("success_gap")
+    old = old if isinstance(old, dict) and old.get("date_jst") == day else {}
+    report = {"date_jst": day, "observed_intervals": old.get("observed_intervals", 0),
+              "gaps_over_15m": old.get("gaps_over_15m", 0),
+              "max_gap_seconds": old.get("max_gap_seconds"), "last_gap_seconds": old.get("last_gap_seconds")}
+    if not success:
+        return report
+    try:
+        last = dt.datetime.fromisoformat(previous.get("last_success_at"))
+        if last.utcoffset() is None:
+            raise ValueError("naive previous success")
+        last = last.astimezone(now.tzinfo)
+        opening = now.replace(hour=6, minute=0, second=0, microsecond=0)
+        closing = opening.replace(hour=23)
+        if last >= now or now <= opening or last >= closing:
+            return report
+        seconds = int((min(now, closing) - max(last, opening)).total_seconds())
+        if seconds <= 0:
+            return report
+    except (TypeError, ValueError):
+        return report
+    report["observed_intervals"] += 1
+    report["last_gap_seconds"] = seconds
+    report["max_gap_seconds"] = max(report["max_gap_seconds"] or 0, seconds)
+    report["gaps_over_15m"] += int(seconds > 900)
+    return report
+
+
 def run_refresh(data=DATA, health=HEALTH, run=subprocess.run, clock=timestamp):
     try:
         previous = json.loads(health.read_text(encoding='utf-8'))
@@ -68,6 +110,7 @@ def run_refresh(data=DATA, health=HEALTH, run=subprocess.run, clock=timestamp):
         'error_code': error,
         'history_status': history_meta['status'],
         'frozen_forecast_count': history_meta['frozen_count'],
+        'success_gap': observed_gap(previous, completed, success),
     }
     health.parent.mkdir(parents=True, exist_ok=True)
     temp = health.with_suffix('.tmp')
