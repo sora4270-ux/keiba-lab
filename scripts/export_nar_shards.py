@@ -137,3 +137,22 @@ for scopes in periods.values():
             a["observed_frequency"]=a["actual_hits"]/a["n"]
             a["brier"]=a["brier_sum"]/a["n"]
 (out/"temporal_calibration_audit.json").write_text(json.dumps({"diagnostic_only":True,"training_dates":["2026-11-02","2026-11-21"],"retrospective_dates":["2026-11-22","2026-11-30"],"retrospective_previously_inspected":True,"periods":periods},ensure_ascii=False),encoding="utf-8")
+
+# Compare the existing candidate forecasts with a fixed historical frequency baseline.
+comparison={}
+for scope,bands in periods["retrospective"].items():
+    for band,a in bands.items():
+        t=periods["training"].get(scope,{}).get(band)
+        if not t or not t["n"]:
+            continue
+        q=t["observed_frequency"]
+        y=a["observed_frequency"]
+        baseline=y*(1-q)**2+(1-y)*q**2
+        comparison.setdefault(scope,{})[band]={
+            "n":a["n"],"historical_frequency":q,"observed_frequency":y,
+            "model_brier":a["brier"],"frequency_baseline_brier":baseline,
+            "baseline_minus_model":baseline-a["brier"]}
+(out/"frequency_baseline_audit.json").write_text(json.dumps({
+    "diagnostic_only":True,"candidate_subset_only":True,
+    "retrospective_previously_inspected":True,"comparison":comparison
+},ensure_ascii=False),encoding="utf-8")
