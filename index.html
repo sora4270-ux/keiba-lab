@@ -1935,7 +1935,7 @@ function narReferenceWager(r,key,stakes){
  if(!tickets.length)return null;
  const unordered=payoutKey==="trio"||payoutKey==="quinella";
  const winners=[...new Set(narResultOrders(r).map(t=>narTicketKey(t.slice(0,width),unordered)))];
- const amounts=r.result_alternatives&&width===3
+ const amounts=r.result_alternatives&&(width===3||winners.length>1||r.payouts_by_ticket?.[payoutKey])
   ?r.payouts_by_ticket?.[payoutKey]||{}
   :{[winners[0]]:r.payouts?.[payoutKey]};
  if(winners.some(ticket=>!Number.isInteger(amounts[ticket])||amounts[ticket]<0))return null;
@@ -2234,7 +2234,7 @@ function narRender(data,localCopy=false){
   }
   const top=r.top5||r.top3||[],tickets=Array.isArray(r.tickets)?r.tickets:[],hits=r.hits||{},trio=savedTrioList(r);
    if(mode==='results'){
-    const correct=narResultOrders(r).map(order=>order.join(' → ')).join(' ／ ')+(r.result_alternatives?'（3着同着）':'');
+    const correct=narResultOrders(r).map(order=>order.join(' → ')).join(' ／ ')+(r.result_alternatives?'（同着）':'');
     const trioHit=narTicketHit(r,trio,true);
     const hitText='<span class="'+(hits.win?'hit':'miss')+'">単勝 '+(hits.win?'的中':'不的中')+'</span> ／ <span class="'+(trioHit?'hit':'miss')+'">三連複 '+(trioHit?'的中':'不的中')+'</span> ／ <span class="'+(hits.trifecta?'hit':'miss')+'">三連単 '+(hits.trifecta?'的中':'不的中')+'</span>';
     return '<div class="nar-race"><div class="nar-race-head"><strong>'+esc(r.date+' '+r.venue+' '+r.race_no+'R')+'</strong><span class="forecast-status">'+confidenceBadge(narForecastConfidence(r))+'<span class="pill">結果確定 '+esc(correct)+'</span></span></div><div class="muted tiny">発走予定 '+esc(r.start_at.replace('T',' ').slice(0,16))+' ／ 予想確定 '+esc(String(r.locked_at||r.predicted_at||'').replace('T',' ').slice(0,16))+'</div><div class="nar-result">'+resultOrderHtml(r)+'<div>'+hitText+'</div></div><details style="margin-top:8px"><summary>単勝オッズ・人気順（取得値）</summary>'+raceInsightHtml(r,'NAR')+'</details>'+narPayoutHtml(r,trioHit)+savedSimulationButton(r)+forecastDetails('予想の検証・資金配分','<b>保存時の予想印</b>'+forecastPicksHtml(top)+forecastExtraCandidatesHtml(r.ranking,top,trio,tickets)+purchaseDetailHtml(r)+resultReviewHtml(r)+trifectaAllocationHtml(r,tickets)+budgetTicketsHtml(trio,tickets,r.ranking||top,r.trio_full_field_tickets,r.trifecta_diversified_tickets,r.trio_box_tickets)+v5ShadowHtml(r)+recentTrioHtml(r),r.id)+'</div>';
