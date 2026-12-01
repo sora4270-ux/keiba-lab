@@ -12,7 +12,7 @@ assert.deepEqual(stub.races,[]);
 assert.ok(python.includes('JRA_PUBLICATION_RIGHTS_CONFIRMED'),'publication rights required');
 assert.ok(python.includes('if not feed_url or not permitted:'),'no unlicensed automatic access');
 assert.ok(python.includes('class BlockRedirect'),'no redirect credentials leaks');
-assert.ok(python.includes('FORECAST_LOCK_BEFORE_START') || python.includes('CUT_OFF = dt.timedelta(minutes=15)'),'T-15 lock');
+assert.ok(python.includes('FORECAST_LOCK_BEFORE_START') || python.includes('CUT_OFF = dt.timedelta(minutes=5)'),'T-5 lock');
 assert.ok(python.includes('if saved_time >= cutoff:'),'no retrospective prediction');
 assert.ok(python.includes('entry.get("confirmed") is not True'),'reject preliminary results');
 assert.ok(workflow.includes('JRA_LICENSED_FEED_URL'));
