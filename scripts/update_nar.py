@@ -221,16 +221,18 @@ def parse_races(tables):
     return sorted(out, key=lambda r: (r["start"], r["venue"]))
 
 
-def odds_market_index(zip_data):
+def odds_market_index(zip_data, diagnostics=None):
     """Stream only official single-win odds from NAR's separate odds ZIP."""
     if len(zip_data) > MAX_ODDS_DOWNLOAD:
         raise ValueError("オッズZIPが大きすぎます")
     out = {}
+    counts = {"files": 0, "rows": 0, "win_rows": 0, "valid_win_rows": 0}
     with zipfile.ZipFile(io.BytesIO(zip_data)) as z:
         members = [m for m in z.infolist()
                    if m.filename.lower().endswith("_odds.csv") and m.file_size <= MAX_ODDS_FILE]
         if not members:
             raise ValueError("公式オッズCSVがありません")
+        counts["files"] = len(members)
         for member in members:
             with z.open(member) as handle:
                 sample = handle.read(4096)
@@ -240,16 +242,18 @@ def odds_market_index(zip_data):
                 first = next(reader, None)
                 if not first:
                     continue
-                header = [x.strip().replace("\ufeff", "") for x in first]
+                header = [unicodedata.normalize("NFKC", x.replace("\ufeff", "")).strip() for x in first]
                 mapped = "競馬場" in header and "賭式" in header
                 columns = {name: idx for idx, name in enumerate(header)} if mapped else {}
                 def get(row, key, fallback):
                     pos = columns.get(key, fallback)
                     return row[pos].strip() if len(row) > pos else ""
                 def consume(row):
-                    bet = unicodedata.normalize("NFKC", get(row, "賭式", 3))
+                    counts["rows"] += 1
+                    bet = re.sub(r"\s+", "", unicodedata.normalize("NFKC", get(row, "賭式", 3)))
                     if bet not in ("単勝", "単勝式"):
                         return
+                    counts["win_rows"] += 1
                     venue = get(row, "競馬場", 0)
                     date = re.sub("[^0-9]", "", get(row, "競走年月日", 1))
                     race_no = as_int(get(row, "レース番号", 2))
@@ -261,6 +265,7 @@ def odds_market_index(zip_data):
                         return
                     if not venue or len(date) != 8 or not race_no or not horse_no or not math.isfinite(odds) or odds < 1 or odds >= 10000:
                         return
+                    counts["valid_win_rows"] += 1
                     market = {"no": horse_no, "odds": round(odds, 1)}
                     if popularity is not None and 1 <= popularity <= 50:
                         market["popularity"] = popularity
@@ -269,6 +274,9 @@ def odds_market_index(zip_data):
                     consume(first)
                 for row in reader:
                     consume(row)
+    if diagnostics is not None:
+        diagnostics.update(counts)
+        diagnostics["race_dates"] = sorted({key[1] for key in out})
     return out
 
 
@@ -1232,7 +1240,8 @@ def update_data(races, now, previous, paybacks=None, odds_index=None, trio_index
 def fetch_daily_zip(url=BASE_URL, max_download=MAX_DOWNLOAD):
     request = urllib.request.Request(
         url,
-        headers={"User-Agent": "KEIBA-LAB/3.3 (personal race form analysis)", "Accept": "application/zip"}
+        headers={"User-Agent": "KEIBA-LAB/3.3 (personal race form analysis)", "Accept": "application/zip",
+                 **({"Cache-Control": "no-cache", "Pragma": "no-cache"} if url in (BASE_URL, ODDS_URL) else {})}
     )
     with urllib.request.urlopen(request, timeout=25) as response:
         data = response.read(max_download + 1)
@@ -1462,9 +1471,9 @@ def selftest():
     mem = io.BytesIO()
     with zipfile.ZipFile(mem, mode="w", compression=zipfile.ZIP_DEFLATED) as z:
         rows = [
-            ["競馬場", "競走年月日", "レース番号", "賭式", "番号1",
-             "番号2", "番号3", "オッズ", "オッズ（最大）", "人気"],
-            ["門別", "20261102", "1", "単勝", "2", "", "", "3.4", "", "1"],
+            ["競馬場", "競走年月日", "レース番号", "賭式", "番号１",
+             "番号２", "番号３", "オッズ", "オッズ（最大）", "人気"],
+            ["門別", "20261102", "1", "単　勝", "2", "", "", "3.4", "", "1"],
             ["門別", "20261102", "1", "単勝", "1", "", "", "10.8", "", "4"],
             ["門別", "20261102", "1", "３連単", "1", "2", "3", "88.5", "", "3"],
         ]
@@ -1472,7 +1481,9 @@ def selftest():
         writer = csv.writer(stream)
         writer.writerows(rows)
         z.writestr("20261102_odds.csv", stream.getvalue().encode("utf-8-sig"))
-    market = odds_market_index(mem.getvalue())
+    odds_diagnostics = {}
+    market = odds_market_index(mem.getvalue(), odds_diagnostics)
+    assert odds_diagnostics == {"files": 1, "rows": 3, "win_rows": 2, "valid_win_rows": 2, "race_dates": ["20261102"]}
     assert market[("門別", "20261102", 1)] == {
         2: {"no": 2, "odds": 3.4, "popularity": 1},
         1: {"no": 1, "odds": 10.8, "popularity": 4},
@@ -1730,14 +1741,18 @@ def main():
     phase_start = time.monotonic()
     odds_index, trio_index, trifecta_index = {}, {}, {}
     odds_status = "unavailable"
+    odds_diagnostics = {}
     try:
         odds_archive = fetch_daily_zip(ODDS_URL, MAX_ODDS_DOWNLOAD)
         phases["odds_download_seconds"] = round(time.monotonic() - phase_start, 3)
         phase_start = time.monotonic()
-        odds_index = odds_market_index(odds_archive)
-        odds_status = "available" if odds_index else "empty"
+        odds_index = odds_market_index(odds_archive, odds_diagnostics)
+        # A previous-day archive must not make today look available.
+        today_key = dt.datetime.now(JST).strftime("%Y%m%d")
+        odds_status = "available" if any(key[1] == today_key for key in odds_index) else "empty"
         trio_index, trifecta_index = combination_odds_indexes(odds_archive)
     except Exception as exc:
+        odds_diagnostics["error_type"] = type(exc).__name__
         print(f"NAR公式オッズ未取得（予想・結果は続行）: {exc}", file=sys.stderr)
     phases["odds_parse_or_failed_attempt_seconds"] = round(time.monotonic() - phase_start, 3)
     phase_start = time.monotonic()
@@ -1745,7 +1760,8 @@ def main():
     out, added, settled_count, payout_count = update_data(races, now, previous, payback_index(tables), odds_index, trio_index, trifecta_index)
     verify_history_preserved(previous, out)
     phases["forecast_update_validate_seconds"] = round(time.monotonic() - phase_start, 3)
-    out["odds_feed"] = {"date": now.date().isoformat(), "status": odds_status}
+    out["odds_feed"] = {"date": now.date().isoformat(), "status": odds_status,
+                        "checked_at": now.isoformat(timespec="seconds"), "diagnostics": odds_diagnostics}
     out["refresh_diagnostics"] = {
         "observed_at": now.isoformat(timespec="seconds"),
         "phase_seconds": phases,
@@ -1753,7 +1769,8 @@ def main():
         "quote_coverage": upcoming_quote_coverage(races, odds_index, now),
         "note": "Download/processing wall time and current feed coverage only; not proof of upstream quote time or historical missing causes."
     }
-    print(f"NAR single-win feed: {odds_status}; {len(odds_index)} races with quotes")
+    print(f"NAR single-win feed: {odds_status}; {len(odds_index)} races with quotes; "
+          f"diagnostics={json.dumps(odds_diagnostics, ensure_ascii=False)}")
     serialized = json.dumps(out, ensure_ascii=False, separators=(",", ":")) + "\n"
     if not DATA_PATH.exists() or DATA_PATH.read_text(encoding="utf-8") != serialized:
         DATA_PATH.parent.mkdir(parents=True, exist_ok=True)
