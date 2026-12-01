@@ -7,10 +7,35 @@ import tempfile
 import unittest
 from unittest.mock import Mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-from refresh_nar import run_refresh
+from refresh_nar import run_refresh, observed_gap
 
 
 class RefreshHealthTest(unittest.TestCase):
+    def test_gap_tracking_counts_only_observed_success_intervals(self):
+        first = {"last_success_at": "2026-12-01T09:12:00+09:00"}
+        gap = observed_gap(first, "2026-12-01T12:02:00+09:00", True)
+        self.assertEqual(gap["max_gap_seconds"], 10200)
+        self.assertEqual(gap["gaps_over_15m"], 1)
+        previous = {"last_success_at": "2026-12-01T12:02:00+09:00",
+                    "success_gap": gap}
+        self.assertEqual(observed_gap(previous, "2026-12-01T12:10:00+09:00", False), gap)
+        next_gap = observed_gap(previous, "2026-12-01T12:07:00+09:00", True)
+        self.assertEqual(next_gap["last_gap_seconds"], 300)
+        self.assertEqual(next_gap["max_gap_seconds"], 10200)
+        self.assertEqual(next_gap["gaps_over_15m"], 1)
+
+    def test_gap_tracking_clips_off_hours_and_resets_day(self):
+        prev = {"last_success_at": "2026-12-01T22:55:00+09:00"}
+        gap = observed_gap(prev, "2026-12-01T23:04:00+09:00", True)
+        self.assertEqual(gap["last_gap_seconds"], 300)
+        gap = observed_gap({"last_success_at": "2026-12-01T23:04:00+09:00",
+                            "success_gap": gap}, "2026-12-02T06:08:00+09:00", True)
+        self.assertEqual(gap["date_jst"], "2026-12-02")
+        self.assertEqual(gap["last_gap_seconds"], 480)
+        self.assertEqual(gap["observed_intervals"], 1)
+        self.assertEqual(gap["gaps_over_15m"], 0)
+        self.assertIsNone(observed_gap({}, "2026-12-02T06:08:00+09:00", True)["max_gap_seconds"])
+
     def test_failure_recovery_unchanged_and_odds_partial(self):
         with tempfile.TemporaryDirectory() as folder:
             data, health = Path(folder) / 'predictions.json', Path(folder) / 'health.json'
