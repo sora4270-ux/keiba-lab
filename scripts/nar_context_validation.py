@@ -66,7 +66,8 @@ def report(data):
                 ("start_at","cutoff_at","locked_at","predicted_at","settled_at")]
             if any(v.utcoffset() is None for v in (start, cutoff, lock, prediction, settlement)):
                 continue
-            if not prediction <= lock < cutoff == start-dt.timedelta(minutes=15) < start <= settlement:
+            if not (prediction <= lock < cutoff < start <= settlement and
+                    start-cutoff in (dt.timedelta(minutes=5), dt.timedelta(minutes=15))):
                 continue
             day = start.astimezone(dt.timezone(dt.timedelta(hours=9))).date().isoformat()
             if day != r["date"]:
@@ -141,6 +142,11 @@ def selftest():
     assert report({"races":fixture})["features"]["body_weight_change"]["complete_races"] == 0
     late = dict(fixture[0], id="late", locked_at=fixture[0]["cutoff_at"])
     assert report({"races":fixture+[late]})["features"]["carried_weight_delta"]["complete_races"] == 120
+    current = dict(fixture[0], id="current", cutoff_at="2026-11-01T15:55:00+09:00",
+                   locked_at="2026-11-01T15:53:00+09:00",
+                   predicted_at="2026-11-01T15:53:00+09:00")
+    invalid = dict(current, id="invalid", cutoff_at="2026-11-01T15:56:00+09:00")
+    assert report({"races":fixture+[current,invalid]})["features"]["carried_weight_delta"]["complete_races"] == 121
     print("PASS: frozen context transforms, date holdout, missing-data and late-lock gates")
 
 
