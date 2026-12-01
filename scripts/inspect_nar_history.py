@@ -21,6 +21,7 @@ def daily_audit(data):
         return groups.setdefault((day, venue), dict(
             scheduled=0, frozen=0, missing_forecast=0, valid_prelock=0,
             early_snapshot=0, invalid_timestamps=0, after_start_snapshot=0,
+            cutoff_5m=0, cutoff_15m=0,
             result_present=0, result_missing=0, payout_missing=0,
             dead_heat=0, market_missing=0))
     def timestamp(value):
@@ -48,10 +49,11 @@ def daily_audit(data):
             locked = timestamp(r["locked_at"])
             if predicted >= start or locked >= start:
                 g["after_start_snapshot"] += 1
-            if cutoff != start - dt.timedelta(minutes=15) or not predicted == locked < cutoff:
+            if start - cutoff not in (dt.timedelta(minutes=5), dt.timedelta(minutes=15)) or not predicted == locked < cutoff:
                 g["invalid_timestamps"] += 1
             else:
                 g["valid_prelock"] += 1
+                g["cutoff_5m" if start - cutoff == dt.timedelta(minutes=5) else "cutoff_15m"] += 1
                 if cutoff - predicted > dt.timedelta(minutes=15):
                     g["early_snapshot"] += 1
         except (KeyError, ValueError, TypeError, OverflowError):
@@ -113,7 +115,8 @@ def contextual_accuracy(data, field="contextual_form", version="contextual_form_
                 ("start_at", "cutoff_at", "predicted_at", "locked_at", "settled_at")]
             if not all(x.utcoffset() is not None for x in (start, cutoff, predicted, locked, settled)):
                 raise ValueError("naive timestamp")
-            if not predicted <= locked < cutoff == start - dt.timedelta(minutes=15) <= start <= settled:
+            if not (predicted <= locked < cutoff < start <= settled and
+                    start - cutoff in (dt.timedelta(minutes=5), dt.timedelta(minutes=15))):
                 raise ValueError("invalid chronology")
             rows = s["probabilities"]
             ids = [x["no"] for x in rows]
@@ -165,7 +168,8 @@ def market_benchmark(data):
             start, cutoff, predicted, locked, settled = [dt.datetime.fromisoformat(r[k]) for k in
                 ("start_at", "cutoff_at", "predicted_at", "locked_at", "settled_at")]
             if any(t.utcoffset() is None for t in (start, cutoff, predicted, locked, settled)) or not (
-                    predicted <= locked < cutoff == start-dt.timedelta(minutes=15) < start <= settled):
+                    predicted <= locked < cutoff < start <= settled and
+                    start-cutoff in (dt.timedelta(minutes=5), dt.timedelta(minutes=15))):
                 excluded["invalid_timing"] += 1
                 continue
             snap = r.get("market_at_lock") or {}
