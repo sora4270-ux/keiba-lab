@@ -26,7 +26,8 @@ def valid_record(r):
         start = dt.datetime.fromisoformat(r["start_at"])
         if not all(x.tzinfo is not None for x in (locked, cutoff, predicted, start)):
             return False
-        if not predicted <= locked < cutoff == start - dt.timedelta(minutes=15):
+        if not (predicted <= locked < cutoff < start and
+                start - cutoff in (dt.timedelta(minutes=5), dt.timedelta(minutes=15))):
             return False
         if dt.date.fromisoformat(r["date"]) != start.date():
             return False
@@ -101,7 +102,7 @@ def backtest(records):
             "later_dates":_scores([r for r in eligible if r["date"] not in early]),
             "unranked_podium_races":sum(not set(r["result"]).issubset(
                 {x["no"] for x in r["ranking"]}) for r in eligible),
-            "method":"Same frozen cohort, strict T-15 timestamp consistency, unique race IDs; no refitting. Earlier/later dates are descriptive, not a prospective trial."}
+            "method":"Same frozen cohort, strict recorded T-5/T-15 timestamp consistency, unique race IDs; no refitting. Earlier/later dates are descriptive, not a prospective trial."}
 
 
 def main():
