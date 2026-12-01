@@ -25,12 +25,17 @@ function assess(rows,limits,mode,now=Date.now(),requested=0,emergency=false){
  }
  // Pending bets from previous periods remain reserved until explicitly settled.
  daily+=outstanding;monthly+=outstanding;
+ const todayRows=rows.filter(r=>r.mode===mode&&day(r.at)===today);
+ const todayStake=todayRows.reduce((sum,r)=>sum+r.stake,0);
+ const todayRaces=new Set(todayRows.map(r=>r.race.trim().normalize('NFKC'))).size;
  const reasons=[];
+ if(todayStake>=limits.day||todayStake+requested>limits.day)reasons.push('日次総購入額上限');
+ if(todayRaces>=3)reasons.push('日次3レース上限');
  if(emergency)reasons.push('手動停止中');
  if(daily>=limits.day||daily+requested>limits.day)reasons.push('日次損失上限');
  if(monthly>=limits.month||monthly+requested>limits.month)reasons.push('月次損失上限');
  if(requested>limits.race)reasons.push('1レース上限');
- return {allowed:reasons.length===0,reasons,daily,monthly,outstanding,remaining:Math.max(0,Math.min(limits.day-daily,limits.month-monthly))};
+ return {allowed:reasons.length===0,reasons,daily,monthly,outstanding,todayStake,todayRaces,remaining:Math.max(0,Math.min(limits.day-daily,limits.month-monthly,limits.day-todayStake))};
 }
 function plan(rows,limits,request,{now=Date.now(),release=null,health=null,emergency=false}={}){
  const reasons=[];let budget;
