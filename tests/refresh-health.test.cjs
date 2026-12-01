@@ -13,6 +13,10 @@ assert.match(text({...record,completed_at:new Date(now-31*60000).toISOString()},
 assert.doesNotMatch(text({...record,completed_at:'2026-11-17T12:00:00+09:00'},Date.parse('2026-11-18T06:10:00+09:00')),/30分以上/);
 assert.match(text(record,Date.parse('2026-11-19T02:00:00+09:00')),/時間外/);
 assert.doesNotMatch(text(record,Date.parse('2026-11-19T02:00:00+09:00')),/30分以上/);
+assert.match(text({...record,last_success_at:new Date(now-16*60000).toISOString()},now),/最終成功から15分超/);
+assert.doesNotMatch(text(record,now),/最終成功から15分超/);
+assert.match(text({...record,success_gap:{date_jst:'2026-11-18',max_gap_seconds:10260,gaps_over_15m:2}},now),/最長 171分・15分超 2回/);
+assert.doesNotMatch(text({...record,success_gap:{date_jst:'2026-11-17',max_gap_seconds:10260,gaps_over_15m:2}},now),/本日の成功間隔/);
 assert.match(text(null,now),/未計測/);
 assert.match(text({...record,completed_at:'bad'},now),/未計測/);
 // Exercise the real fetch/display path independently of prediction fetching.
