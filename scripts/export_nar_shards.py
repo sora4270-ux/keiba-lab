@@ -115,3 +115,25 @@ for date, rows in sorted(groups.items()):
                 a["observed_frequency"]=a["actual_hits"]/a["n"]
                 a["brier"]=a["brier_sum"]/a["n"]
     (out/date/"calibration_audit.json").write_text(json.dumps({"date":date,"diagnostic_only":True,"candidate_subset_only":True,"groups":audit},ensure_ascii=False),encoding="utf-8")
+
+# Fixed temporal split: descriptive calibration diagnostic, not a betting model.
+periods={"training":{}, "retrospective":{}}
+for date in sorted(groups):
+    period="training" if "2026-11-02"<=date<="2026-11-21" else "retrospective" if "2026-11-22"<=date<="2026-11-30" else None
+    if period is None:
+        continue
+    report=json.loads((out/date/"calibration_audit.json").read_text(encoding="utf-8"))
+    for scope, labels in report["groups"].items():
+        if scope!="all" and not scope.startswith("discipline:"):
+            continue
+        for band, a in labels.get("timestamp_valid",{}).items():
+            z=periods[period].setdefault(scope,{}).setdefault(band,{"n":0,"expected_hits":0.,"actual_hits":0,"brier_sum":0.})
+            for k in z:
+                z[k]+=a[k]
+for scopes in periods.values():
+    for bands in scopes.values():
+        for a in bands.values():
+            a["mean_probability"]=a["expected_hits"]/a["n"]
+            a["observed_frequency"]=a["actual_hits"]/a["n"]
+            a["brier"]=a["brier_sum"]/a["n"]
+(out/"temporal_calibration_audit.json").write_text(json.dumps({"diagnostic_only":True,"training_dates":["2026-11-02","2026-11-21"],"retrospective_dates":["2026-11-22","2026-11-30"],"retrospective_previously_inspected":True,"periods":periods},ensure_ascii=False),encoding="utf-8")
