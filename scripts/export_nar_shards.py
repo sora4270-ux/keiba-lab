@@ -245,3 +245,98 @@ for bands in market_audit.values():
         a["ai_brier"]=a["ai_error"]/a["n"]
         a["market_inverse_odds_brier"]=a["market_error"]/a["n"]
 (out/"market_benchmark_audit.json").write_text(json.dumps({"diagnostic_only":True,"candidate_subset_only":True,"market_not_normalized":True,"groups":market_audit},ensure_ascii=False),encoding="utf-8")
+
+
+# Retrospective paired allocation diagnostics only; never generate live stakes.
+# Keep the archived ticket set and total hypothetical units identical.
+def allocation_ticket(t):
+    if not isinstance(t, list) or len(t) != 3 or any(type(n) is not int or n <= 0 for n in t) or len(set(t)) != 3:
+        return None
+    return tuple(sorted(t))
+
+def allocation_pair(row):
+    value = row.get("trio_value") or {}
+    raw = value.get("tickets") or []
+    if not raw:
+        return None, "no_saved_tickets"
+    if not diagnostic_prelock_valid(row, value):
+        return None, "invalid_prelock"
+    keys = [allocation_ticket(t) for t in raw]
+    if None in keys or len(set(keys)) != len(keys):
+        return None, "invalid_or_duplicate_tickets"
+    # Conservative exclusion: refunds and dead heats require separate reconciliation.
+    winning = diagnostic_winning_trios(row)
+    payout = (row.get("payouts") or {}).get("trio")
+    if row.get("result_alternatives") or len(winning) != 1 or type(payout) is not int or payout < 100:
+        return None, "settlement_missing_or_dead_heat"
+    observed = {}
+    for x in value.get("evaluated") or []:
+        if not isinstance(x, dict):
+            continue
+        t = allocation_ticket(x.get("ticket"))
+        if t not in keys:
+            continue
+        p, o = x.get("model_probability"), x.get("official_trio_odds")
+        if t in observed or type(p) not in (int,float) or not math.isfinite(p) or not 0 < p <= 1 or type(o) not in (int,float) or not math.isfinite(o) or o < 1:
+            return None, "invalid_or_duplicate_quote"
+        observed[t] = (p,o)
+    if set(observed) != set(keys):
+        return None, "quote_missing"
+    n = len(keys)
+    ranked = sorted(keys, key=lambda t: (-observed[t][0], t))
+    # 2 units per ticket in the baseline; symmetric 3/1 weighting for the
+    # probability-ranked halves, 2 units for an odd middle ticket.
+    weights = {t: 3 if i < n//2 else 1 if i >= (n+1)//2 else 2
+               for i,t in enumerate(ranked)}
+    assert sum(weights.values()) == 2*n
+    actual = next(iter(winning))
+    return {"uniform": (200*n, 2*payout if actual in weights else 0),
+            "probability_weighted": (200*n, weights.get(actual,0)*payout)}, None
+
+def allocation_summary(rows):
+    result = {}
+    for mode in ("uniform", "probability_weighted"):
+        stake = returned = hits = equity = peak = drawdown = streak = max_streak = 0
+        for pair in rows:
+            s,r = pair[mode]
+            stake += s
+            returned += r
+            hits += int(r > 0)
+            equity += r-s
+            peak = max(peak,equity)
+            drawdown = max(drawdown,peak-equity)
+            streak = streak+1 if r < s else 0
+            max_streak = max(streak,max_streak)
+        result[mode] = dict(races=len(rows),hits=hits,stake=stake,returns=returned,net=returned-stake,
+                            roi=round(100*returned/stake,2) if stake else None,
+                            max_drawdown=drawdown,max_net_loss_streak=max_streak)
+    assert result["uniform"]["stake"] == result["probability_weighted"]["stake"]
+    assert result["uniform"]["hits"] == result["probability_weighted"]["hits"]
+    return result
+
+allocation_groups = {}
+allocation_excluded = defaultdict(int)
+allocation_all = []
+for date, rows in sorted(groups.items()):
+    accepted = []
+    excluded = defaultdict(int)
+    for row in sorted(rows,key=lambda x:(x.get("start_at") or "",x.get("id") or "")):
+        pair, reason = allocation_pair(row)
+        if pair is None:
+            excluded[reason] += 1
+            allocation_excluded[reason] += 1
+        else:
+            accepted.append(pair)
+            allocation_all.append(pair)
+    allocation_groups[date] = {"saved_races":len(rows),"excluded":dict(excluded),
+                               "comparison":allocation_summary(accepted)}
+(out/"paired_allocation_audit.json").write_text(json.dumps({
+    "diagnostic_only":True,"retrospective":True,"real_money_allowed":False,
+    "probabilities_uncalibrated":True,"refunds_not_independently_verified":True,
+    "same_ticket_set_and_budget":True,"saved_races":sum(len(x) for x in groups.values()),
+    "excluded":dict(allocation_excluded),"comparison":allocation_summary(allocation_all),
+    "by_date":allocation_groups,
+    "notes":["Fixed illustrative weighting, not a selected winning policy or wager recommendation.",
+             "No new ticket suggestions, no individual stake recommendations, no change to archived forecasts.",
+             "Drawdown assumes recorded start-time ordering; results and refunds not independently authenticated."]
+},ensure_ascii=False),encoding="utf-8")
