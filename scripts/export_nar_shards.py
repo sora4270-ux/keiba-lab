@@ -108,30 +108,50 @@ for date, rows in sorted(groups.items()):
 # Diagnostic calibration only; never alter archived forecasts or purchase decisions.
 import math
 import datetime as dt
+
+def diagnostic_prelock_valid(row, value):
+    """Reject missing/naive times and quotes outside the recorded pre-lock window."""
+    try:
+        observed = dt.datetime.fromisoformat(value["observed_at"])
+        locked = dt.datetime.fromisoformat(row["locked_at"])
+        cutoff = dt.datetime.fromisoformat(row["cutoff_at"])
+        start = dt.datetime.fromisoformat(row["start_at"])
+        if any(t.utcoffset() is None for t in (observed, locked, cutoff, start)):
+            return False
+        return (observed <= locked < cutoff < start
+                and start - cutoff in (dt.timedelta(minutes=5), dt.timedelta(minutes=15))
+                and locked - observed <= dt.timedelta(minutes=15))
+    except (KeyError, TypeError, ValueError):
+        return False
+
+def diagnostic_winning_trios(row):
+    result = row.get("result")
+    alternatives = row.get("result_alternatives") or [result]
+    if not isinstance(alternatives, list) or not alternatives:
+        return set()
+    if any(not isinstance(t, list) or len(t) != 3
+           or any(type(n) is not int or n <= 0 for n in t)
+           or len(set(t)) != 3 for t in alternatives):
+        return set()
+    return {tuple(sorted(t)) for t in alternatives}
+
 for date, rows in sorted(groups.items()):
     audit = {}
     for row in rows:
-        result = row.get("result") or []
-        if len(result) != 3:
+        winning = diagnostic_winning_trios(row)
+        if not winning:
             continue
         value = row.get("trio_value") or {}
         chosen = {tuple(sorted(t)) for t in value.get("tickets", [])}
-        actual = tuple(sorted(result))
         for x in value.get("evaluated", []):
             p = x.get("model_probability")
             odds = x.get("official_trio_odds")
             if not isinstance(p,(int,float)) or not math.isfinite(p) or not 0<=p<=1 or not isinstance(odds,(int,float)) or not math.isfinite(odds) or odds<1:
                 continue
             t = tuple(sorted(x["ticket"]))
-            y = int(t==actual)
+            y = int(t in winning)
             band = "under_20" if odds<20 else "20_to_50" if odds<50 else "50_plus"
-            try:
-                observed=dt.datetime.fromisoformat(value["observed_at"])
-                locked=dt.datetime.fromisoformat(row["locked_at"])
-                cutoff=dt.datetime.fromisoformat(row["cutoff_at"])
-                valid=observed<=locked<cutoff and locked-observed<=dt.timedelta(minutes=15)
-            except (KeyError,TypeError,ValueError):
-                valid=False
+            valid = diagnostic_prelock_valid(row, value)
             venue=row.get("venue","unknown")
             discipline="ばんえい" if venue in ("帯広ば","帯広") else "平地" if venue!="unknown" else "不明"
             quality="timestamp_valid" if valid else "timestamp_invalid"
@@ -199,19 +219,12 @@ for scope,bands in periods["retrospective"].items():
 market_audit={}
 for date, rows in sorted(groups.items()):
     for row in rows:
-        result=row.get("result") or []
-        if len(result)!=3:
+        winning = diagnostic_winning_trios(row)
+        if not winning:
             continue
         value=row.get("trio_value") or {}
-        try:
-            observed=dt.datetime.fromisoformat(value["observed_at"])
-            locked=dt.datetime.fromisoformat(row["locked_at"])
-            cutoff=dt.datetime.fromisoformat(row["cutoff_at"])
-            if not (observed<=locked<cutoff and locked-observed<=dt.timedelta(minutes=15)):
-                continue
-        except (KeyError,TypeError,ValueError):
+        if not diagnostic_prelock_valid(row, value):
             continue
-        actual=tuple(sorted(result))
         venue=row.get("venue","unknown")
         for x in value.get("evaluated",[]):
             p=x.get("model_probability")
@@ -219,7 +232,7 @@ for date, rows in sorted(groups.items()):
             t=x.get("ticket")
             if not isinstance(p,(int,float)) or not math.isfinite(p) or not 0<=p<=1 or not isinstance(o,(int,float)) or not math.isfinite(o) or o<1 or not isinstance(t,list) or len(t)!=3:
                 continue
-            y=int(tuple(sorted(t))==actual)
+            y=int(tuple(sorted(t)) in winning)
             band="under_20" if o<20 else "20_to_50" if o<50 else "50_plus"
             for scope in ("all","date:"+date,"venue:"+venue):
                 for label in ("all_bands",band):
