@@ -31,6 +31,13 @@ print("Exported", sum(manifest.values()), "races")
 
 for date, rows in sorted(groups.items()):
     stats = {}
+    value_coverage = {}
+    def note_value(row, reason):
+        for scope in ("all", row.get("venue", "unknown")):
+            counts = value_coverage.setdefault(scope, {"saved_races": 0, "settled_with_tickets": 0,
+                "no_saved_tickets": 0, "unsettled_or_invalid_payout": 0})
+            counts["saved_races"] += 1
+            counts[reason] += 1
     def add(mode, tickets, row):
         result = row.get("result")
         if not isinstance(result, list) or len(result) != 3 or len(set(result)) != 3:
@@ -58,10 +65,19 @@ for date, rows in sorted(groups.items()):
             s["hits"] += int(hit)
             s["stake"] += 100*len(keys)
             s["returns"] += returned
+        return True
     for row in rows:
         add("baseline",row.get("trio_tickets"),row)
         add("box",row.get("trio_box_tickets"),row)
-        add("saved_value",(row.get("trio_value") or {}).get("tickets"),row)
+        value_tickets = (row.get("trio_value") or {}).get("tickets")
+        valid_value_tickets = [t for t in (value_tickets or [])
+                               if isinstance(t,list) and len(t)==3 and len(set(t))==3]
+        if not valid_value_tickets:
+            note_value(row, "no_saved_tickets")
+        elif add("saved_value", valid_value_tickets, row):
+            note_value(row, "settled_with_tickets")
+        else:
+            note_value(row, "unsettled_or_invalid_payout")
         candidates = (row.get("trio_value") or {}).get("evaluated", [])
         add("longshot_replay",[x["ticket"] for x in candidates if (x.get("official_trio_odds") or 0)>=50 and (x.get("model_return_multiple") or 0)>=1.25][:3],row)
         market = {h["no"]:h.get("popularity") for h in (row.get("market_at_lock") or {}).get("horses",[]) if isinstance(h.get("popularity"),int)}
@@ -78,7 +94,16 @@ for date, rows in sorted(groups.items()):
             s["hit_rate"]=round(100*s["hits"]/s["races"],2)
             s["roi"]=round(100*s["returns"]/s["stake"],2)
             s["net"]=s["returns"]-s["stake"]
-    (out/date/"report.json").write_text(json.dumps({"date":date,"saved_races":len(rows),"hypothetical":True,"balance_is_retrospective":True,"refunds_not_independently_verified":True,"stats":stats},ensure_ascii=False),encoding="utf-8")
+    for scope, counts in value_coverage.items():
+        assert counts["saved_races"] == sum(counts[k] for k in (
+            "settled_with_tickets", "no_saved_tickets", "unsettled_or_invalid_payout"))
+        assert counts["settled_with_tickets"] == stats.get(scope, {}).get("saved_value", {}).get("races", 0)
+    (out/date/"report.json").write_text(json.dumps({"date":date,"saved_races":len(rows),"hypothetical":True,
+        "balance_is_retrospective":True,"longshot_is_retrospective":True,
+        "refunds_not_independently_verified":True,
+        "saved_value_is_experimental":True,
+        "saved_value_coverage":value_coverage,
+        "stats":stats},ensure_ascii=False),encoding="utf-8")
 
 # Diagnostic calibration only; never alter archived forecasts or purchase decisions.
 import math
