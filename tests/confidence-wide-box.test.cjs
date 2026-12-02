@@ -20,7 +20,12 @@ console.log('Confidence wide BOX selection tests passed');
 
 const uiSource=html.slice(html.indexOf('function betDecisionGuide('),html.indexOf('function forecastDetails('));
 assert(uiSource.includes('confidenceOverride'), 'display must accept frozen NAR confidence');
-assert(uiSource.includes('key===\'wide\'?wideTickets'), 'wide card must show confidence-tier tickets');
+assert(uiSource.includes('confidenceWideTickets(ranking,confidence)'), 'archived reference helper must use frozen confidence');
+const compact=slice('function compactBetsHtml(', 'function forecastDetails(');
+assert(compact.includes("reference('三連複',trio,false)"), 'compact card retains trio');
+assert(compact.includes("reference('三連単',trifecta,true)"), 'compact card retains trifecta');
+assert(!compact.includes('betDecisionGuide(') && !compact.includes('confidenceWideTickets('), 'compact card must keep wide references hidden');
+assert(!/reference\(['"](?:単勝|複勝|馬連|馬単|ワイド)/.test(compact), 'compact card hides single and two-horse ticket types');
 const nar=html.slice(html.indexOf('function narWideStrategyWager('),html.indexOf('function narPeriodRaces('));
 assert(nar.includes("mode==='confidence'"), 'historical comparison must include confidence BOX');
 const warnings=html.slice(html.indexOf('function forecastQualityHtml('),html.indexOf('function reviewMetrics('));
