@@ -41,7 +41,10 @@ class ObservedFeatureValidationTests(unittest.TestCase):
         self.assertEqual(p["horses"],[{"no":1,"weight_kg":56.5,"body_weight_kg":None,"body_weight_change_kg":None},
                                       {"no":2,"weight_kg":None,"body_weight_kg":None,"body_weight_change_kg":None}])
         self.assertEqual(p["track_condition"],"良")
-        self.assertIsNone(prelock_context(race,start-dt.timedelta(minutes=15)))
+        self.assertIsNotNone(prelock_context(race,start-dt.timedelta(minutes=15)))
+        self.assertIsNotNone(prelock_context(race,start-dt.timedelta(minutes=5, seconds=1)))
+        self.assertIsNone(prelock_context(race,start-dt.timedelta(minutes=5)))
+        self.assertIsNone(prelock_context(race,start-dt.timedelta(minutes=4)))
         race["horses"][0]["rank"]=1
         self.assertIsNone(prelock_context(race,start-dt.timedelta(minutes=20)))
         race["horses"][0]["rank"]=None
