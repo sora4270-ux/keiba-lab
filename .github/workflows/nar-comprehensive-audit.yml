@@ -55,6 +55,8 @@ jobs:
           url=BASE_URL.split("?",1)[0]+"?"+urlencode({"type":"monthly","k_year":2026,"k_month":"11"})
           Path("/tmp/nar-monthly-official.zip").write_bytes(fetch_daily_zip(url))
           PY
+      - name: Audit official place settlement coverage (historical only)
+        run: python scripts/audit_nar_place_payout.py --archive /tmp/nar-monthly-official.zip --output nar-place-settlement-audit.json
       - name: Fail-closed release decision and risk audit
         run: python scripts/audit_nar_release.py --official-zip /tmp/nar-monthly-official.zip --output nar-release-audit.json
       - name: Independent official-payout same-cohort portfolio comparison
@@ -127,6 +129,12 @@ jobs:
                       f.write(f'  - verified months: {x["verified_month_count"]}; missing months: {x["missing_months"]}; multi-month validated: {x["multi_month_validated"]}\n')
                   if 'race_track_condition_present' in x:
                       f.write(f'  - track: {x["race_track_condition_present"]}/{x["races"]}, weight: {x["carried_weight_present"]}/{x["runner_rows"]}, corner-order: {x["past_race_corner_order_present"]}/{x["races"]}\n')
+              place=Path('nar-place-settlement-audit.json')
+              if place.exists():
+                  p=json.loads(place.read_text(encoding='utf-8'))
+                  f.write(f'- Official place settlement coverage: {p["verified_races"]}/{p["predictions"]}; excluded {p["skipped"]}; historical only, not authenticated\n')
+              else:
+                  f.write('- Official place settlement coverage: UNAVAILABLE (not proven)\n')
               f.write('\nAll stake amounts are hypothetical; payouts were joined to the NAR monthly official file, but frozen predictions are not independently authenticated.\n')
           PY
       - uses: actions/upload-artifact@v4
@@ -135,6 +143,7 @@ jobs:
           name: nar-comprehensive-audit
           path: |
             nar-release-audit.json
+            nar-place-settlement-audit.json
             nar-stake-backtest.json
             nar-trio-strategy-audit.json
             nar-feature-availability.json
