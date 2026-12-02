@@ -81,8 +81,16 @@ def audit(predictions, markets):
             skipped['selection_not_verified_runner'] += 1
             continue
         rows.append({'race_id': key, 'horse_no': no, 'payout_per_100': market.get(no, 0)})
+    hits = sum(r['payout_per_100'] > 0 for r in rows)
+    spent = len(rows) * 100
+    returned = sum(r['payout_per_100'] for r in rows)
     return {'mode': 'historical_hypothetical_not_authenticated', 'predictions': len(predictions),
-            'verified_races': len(rows), 'skipped': dict(skipped), 'rows': rows}
+            'verified_races': len(rows), 'skipped': dict(skipped),
+            'historical_summary': {'hits': hits, 'hypothetical_stake_yen': spent,
+                'official_return_yen': returned, 'net_yen': returned - spent,
+                'hit_rate_percent': round(hits / len(rows) * 100, 2) if rows else None,
+                'roi_percent': round(returned / spent * 100, 2) if spent else None},
+            'rows': rows}
 
 
 def read_tables(path):
@@ -133,7 +141,12 @@ def selftest():
     bad_h = [x.copy() for x in horses]; bad_h[-1][31] = '取消'
     assert not verified_markets([p], bad_h, [r])
     assert not audit([forecast(2)], {})['rows']
-    print('PASS: 10 synthetic checks')
+    assert audit([forecast(2)], markets)['historical_summary'] == {
+        'hits': 1, 'hypothetical_stake_yen': 100, 'official_return_yen': 130,
+        'net_yen': 30, 'hit_rate_percent': 100.0, 'roi_percent': 130.0}
+    assert audit([forecast(4)], markets)['historical_summary']['roi_percent'] == 0
+    assert audit([forecast(2)], {})['historical_summary']['roi_percent'] is None
+    print('PASS: 13 synthetic checks')
 
 
 def main():
