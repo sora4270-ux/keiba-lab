@@ -26,4 +26,22 @@ document.getElementById('risk-records').onsubmit=e=>{e.preventDefault();try{cons
 document.getElementById('risk-export').onclick=()=>{const url=URL.createObjectURL(new Blob([JSON.stringify({schema_version:1,limits,stopped,rows},null,2)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='keiba-purchase-records.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 render();setInterval(render,60000);
 fetch('./data/auto/nar_release.json',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error();return r.json();}).then(x=>{const m=x.methods?.win_top1?.all;if(x.status!=='blocked'||!m)throw Error();document.getElementById('release-evidence').innerHTML=`公式照合・異常除外後 ${x.verified_diagnostic_races}R／保存 ${x.saved_races}R。単勝本命100円の仮想検証：的中率 ${m.hit_rate_percent}%、回収率 ${m.roi_percent}%、純損益 ${money(m.net_yen)}、最大連敗 ${m.max_consecutive_net_losses}、最大DD ${money(m.max_drawdown_yen)}。<br>事前公開の証跡と未使用データでの利益検証が不足しています。<a href="./data/auto/nar_release.json" target="_blank" rel="noopener">券種・競馬場・信頼度別の検証結果</a>（集計 ${esc(x.generated_at)}）。`;}).catch(()=>{document.getElementById('release-evidence').textContent='判定データを確認できないため、実資金運用を停止しています。';});
+
+const allocationPanel=document.createElement('details');
+allocationPanel.id='nar-allocation-audit';
+allocationPanel.innerHTML='<summary>本線重視配分・仮想検証結果</summary><p id="allocation-audit-status" role="status">集計結果を取得中…</p>';
+el.appendChild(allocationPanel);
+fetch('./data/auto/nar_shards/paired_allocation_audit.json',{cache:'no-store'}).then(r=>{
+ if(!r.ok)throw Error('取得失敗');return r.json();
+}).then(x=>{
+ const a=x.comparison?.uniform,b=x.comparison?.probability_weighted;
+ const valid=m=>m&&['races','hits','stake','returns','net','max_drawdown','max_net_loss_streak'].every(k=>Number.isSafeInteger(m[k]))&&m.races>0&&m.stake>0&&m.hits>=0&&m.hits<=m.races&&m.returns>=0&&m.net===m.returns-m.stake&&Number.isFinite(m.roi)&&Math.abs(m.roi-100*m.returns/m.stake)<=0.011;
+ if(x.diagnostic_only!==true||x.retrospective!==true||x.real_money_allowed!==false||x.same_ticket_set_and_budget!==true||!valid(a)||!valid(b)||a.races!==b.races||a.hits!==b.hits||a.stake!==b.stake)throw Error('比較条件不一致');
+ const cells=[['検証レース',a.races+'R',b.races+'R'],['的中率',(100*a.hits/a.races).toFixed(2)+'%',(100*b.hits/b.races).toFixed(2)+'%'],['回収率',a.roi.toFixed(2)+'%',b.roi.toFixed(2)+'%'],['仮想収支',money(a.net),money(b.net)],['最大ドローダウン',money(a.max_drawdown),money(b.max_drawdown)],['最大連続純損失',a.max_net_loss_streak+'R',b.max_net_loss_streak+'R']];
+ document.getElementById('allocation-audit-status').textContent='過去データによる比較のみ。予測確率は未校正、払戻・返還の独立照合は未完了。正式採用・実資金投入は不可。';
+ const wrap=document.createElement('div');wrap.className='scroll';
+ wrap.innerHTML='<table class="ledger-table"><thead><tr><th>指標</th><th>均等配分</th><th>本線重視</th></tr></thead><tbody>'+cells.map(row=>'<tr>'+row.map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
+ allocationPanel.appendChild(wrap);
+ const note=document.createElement('p');note.textContent='同じ保存買い目・同じ仮想予算の比較です。今後の利益や個別購入金額を示すものではありません。';allocationPanel.appendChild(note);
+}).catch(()=>{document.getElementById('allocation-audit-status').textContent='比較データを確認できません。実資金投入は不可。';});
 })();
