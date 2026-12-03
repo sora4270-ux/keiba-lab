@@ -1065,6 +1065,33 @@ def display_market(race, quotes, previous, now):
     return {"horses": rows, "updated_at": now.isoformat(timespec="seconds")}
 
 
+def retrospective_missing(race, now, features):
+    """Separate post-cutoff reconstruction, never a frozen/live prediction.
+    Only prior-day feature scores are eligible; no current odds, current
+    cumulative statistics or target-race results enter the ranking.
+    """
+    if now < race["start"]:
+        return None
+    horses = race["horses"]
+    known = [(h, features.get(h.get("history_key"))) for h in horses]
+    valid = [(h, x) for h, x in known if isinstance(x, (list, tuple)) and len(x) >= 2
+             and type(x[0]) in (int, float) and math.isfinite(x[0]) and 0 <= x[0] <= 1]
+    orders = settled_orders(horses)
+    out = {"id": race["id"], "date": race["date"], "venue": race["venue"],
+           "race_no": race["race_no"], "start_at": race["start"].isoformat(timespec="minutes"),
+           "reconstructed_at": now.isoformat(timespec="seconds"),
+           "policy": "prior_day_form_reconstruction_v1", "official_result": orders[0] if orders else None,
+           "covered": len(valid), "field_size": len(horses), "ranking": [],
+           "status": "insufficient_prior_form"}
+    if len(valid) >= 3 and len(valid) * 2 >= len(horses):
+        scores = {h["no"]: x[0] for h, x in valid}
+        ordered = sorted(valid, key=lambda item: (-scores[item[0]["no"]], item[0]["no"]))
+        out["ranking"] = [{"no": h["no"], "name": h["name"], "prior_form_score": round(x[0], 5)}
+                          for h, x in ordered[:5]]
+        out["status"] = "retrospective"
+    return out
+
+
 def update_data(races, now, previous, paybacks=None, odds_index=None, trio_index=None, trifecta_index=None):
     old = previous.get("races", [])
     if not isinstance(old, list):
@@ -1231,6 +1258,27 @@ def update_data(races, now, previous, paybacks=None, odds_index=None, trio_index
     # erase older records and conflict with verify_history_preserved().
     # Retain all records; migrate to an archive before imposing a storage cap.
     predictions = sorted(entries.values(), key=lambda x: (x["date"], x["start_at"]), reverse=True)
+    # Keep reconstructed records isolated from forecasts, training and ROI.
+    retrospective = {x["id"]: x for x in previous.get("retrospective_missing", [])
+                     if isinstance(x, dict) and x.get("id") not in entries and x.get("id") not in drafts}
+    for race in races:
+        ident = race["id"]
+        if ident in entries or ident in drafts or now < race["start"]:
+            continue
+        features = race.get("reconstruction_features")
+        if not isinstance(features, dict):
+            continue
+        rec = retrospective_missing(race, now, features)
+        if rec is not None:
+            existing = retrospective.get(ident)
+            # Keep the first reconstructed ranking; only improve missing
+            # coverage and attach actual outcomes later, in this separate ledger.
+            if existing and existing.get("status") == "retrospective":
+                if rec["official_result"] and not existing.get("official_result"):
+                    retrospective[ident] = {**existing, "official_result": rec["official_result"]}
+            elif not existing or rec["covered"] > existing.get("covered", 0) or rec["official_result"] != existing.get("official_result"):
+                retrospective[ident] = rec
+    reconstructed = sorted(retrospective.values(), key=lambda x: (x["date"], x["start_at"]), reverse=True)
     # Keep draft storage bounded, but not at the expense of upcoming races.
     previews = sorted(drafts.values(), key=lambda x: (x["date"], x["start_at"]), reverse=True)[:500]
     method = "本命は勝率、相手は3着内確率で選び、三連複は上位5頭BOX。三連単は従来の可変点数で、全頭の単勝オッズがある場合は全出走馬から着順の推定確率順に選びます。v5検証用に5〜7頭と公式3連複オッズを比較し見送りを含む別枠の参考買い目を保存。発走5分前まで更新、既存の予想・買い目を変更しません。"
@@ -1242,11 +1290,13 @@ def update_data(races, now, previous, paybacks=None, odds_index=None, trio_index
         "method": method,
         "learning": calibration,
         "updated_at": now.isoformat(timespec="seconds") if (added or settled or payout_updated or odds_updated
-                         or result_details_updated or schedule_changed or drafts_changed or model_changed or not previous)
+                         or result_details_updated or schedule_changed or drafts_changed or model_changed
+                         or reconstructed != previous.get("retrospective_missing", []) or not previous)
                       else previous.get("updated_at"),
         "schedule_updated_at": now.isoformat(timespec="seconds") if schedule_changed or not previous else previous.get("schedule_updated_at"),
         "schedule": calendar,
         "drafts": previews,
+        "retrospective_missing": reconstructed,
         "races": predictions, "summary": summary(predictions)
     }, added, settled, payout_updated + odds_updated + result_details_updated
 
@@ -1301,6 +1351,21 @@ def monthly_features(target, vintage):
 
 
 def selftest():
+    # Reconstruction uses only prior-day form; outcome changes cannot alter ranking.
+    instant = dt.datetime(2026, 12, 3, 18, tzinfo=JST)
+    sample = {"id": "reconstruction-test", "date": "2026-12-03", "venue": "大井",
+              "race_no": 1, "start": instant - dt.timedelta(hours=1), "horses":
+              [{"no": n, "name": str(n), "history_key": str(n), "rank": n} for n in range(1, 5)]}
+    prior = {"1": [0.4, 2], "2": [0.8, 2], "3": [0.6, 2]}
+    a = retrospective_missing(sample, instant, prior)
+    assert a["status"] == "retrospective" and [r["no"] for r in a["ranking"]] == [2, 3, 1]
+    for h in sample["horses"]:
+        h["rank"] = 5 - h["rank"]
+    b = retrospective_missing(sample, instant, prior)
+    assert a["ranking"] == b["ranking"] and a["official_result"] != b["official_result"]
+    assert "locked_at" not in a and "tickets" not in a
+    assert retrospective_missing(sample, sample["start"] - dt.timedelta(minutes=1), prior) is None
+    assert retrospective_missing(sample, instant, {})["status"] == "insufficient_prior_form"
     trial = longshot_value_shadow([((1, 2, 3), .03), ((2, 3, 4), .001), ((3, 4, 5), .2)],
                                   {(1, 2, 3): 60., (2, 3, 4): 100., (3, 4, 5): 10.}, 50)
     assert trial["tickets"] == [[1, 2, 3]] and trial["evaluated"][0]["model_return_multiple"] == 1.8
@@ -1774,6 +1839,18 @@ def main():
     phases["recent_form_seconds"] = round(time.monotonic() - phase_start, 3)
     phase_start = time.monotonic()
     previous = load_persisted_history(DATA_PATH)
+    # Daily source can contain more than one race date. Reconstruct missing
+    # past races only where the source still supplies the field. Reuse today's
+    # prior-day cache and avoid repeatedly downloading older monthly files.
+    saved_ids = {row["id"] for row in previous.get("races", []) + previous.get("drafts", [])
+                 if isinstance(row, dict) and "id" in row}
+    missing = [race for race in races if race["id"] not in saved_ids and race["start"] <= observed]
+    for target in sorted({race["date"] for race in missing}, reverse=True)[:2]:
+        base = monthly_features(target, vintage)["base"]
+        for race in missing:
+            if race["date"] == target:
+                race["reconstruction_features"] = {h["history_key"]: base[h["history_key"]]
+                    for h in race["horses"] if h.get("history_key") in base}
     phases["history_read_seconds"] = round(time.monotonic() - phase_start, 3)
     phase_start = time.monotonic()
     odds_index, trio_index, trifecta_index = {}, {}, {}
