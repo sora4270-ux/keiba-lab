@@ -32,3 +32,26 @@ const refresh=new Function('$','fetch','NAR_AUTO_URL','narHealthText',refreshSou
  await refresh();assert.match(element.textContent,/連続 3回/);
  console.log('PASS: refresh health status, freshness, off-hours and independent fetch failure');
 })().catch(e=>{console.error(e);process.exitCode=1;});
+
+
+// Exercise payload transport separately: a stale or invalid response must
+// never replace a newer display, and body download must remain abortable.
+const payloadSource=html.slice(html.indexOf('async function narFetchPayload('),html.indexOf('let narFetching='));
+const fresh={schema_version:1,updated_at:'2026-12-03T09:09:47Z',races:[],summary:{}};
+let payload=fresh, responseOk=true, received;
+const load=new Function('fetch',payloadSource+';return narFetchPayload;')(async (url,opts)=>{
+ received={url,opts};return {ok:responseOk,status:503,text:async()=>JSON.stringify(payload)};
+});
+(async()=>{
+ const minimum=Date.parse(fresh.updated_at);
+ assert.deepEqual(await load('https://example.test/feed',minimum),fresh);
+ assert.equal(received.opts.cache,'no-store');
+ assert.ok(received.opts.signal instanceof AbortSignal);
+ payload={...fresh,updated_at:'2026-12-03T04:23:08Z'};
+ await assert.rejects(load('https://example.test/feed',minimum),/現在の表示より古い/);
+ payload={schema_version:1,races:[]};
+ await assert.rejects(load('https://example.test/feed'),/形式が不正/);
+ responseOk=false;
+ await assert.rejects(load('https://example.test/feed'),/HTTP 503/);
+ console.log('PASS: forecast download and stale/invalid response guard');
+})().catch(e=>{console.error(e);process.exitCode=1;});
