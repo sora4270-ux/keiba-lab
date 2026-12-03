@@ -76,6 +76,26 @@ class RefreshHealthTest(unittest.TestCase):
             self.assertTrue(updated['content_changed'])
             self.assertEqual(updated['odds_status'], 'available')
 
+    def test_monthly_settlement_recovery_never_marks_live_feed_healthy(self):
+        with tempfile.TemporaryDirectory() as folder:
+            data, health = Path(folder) / 'predictions.json', Path(folder) / 'health.json'
+            original = {'schema_version': 1, 'races': []}
+            data.write_text(json.dumps(original))
+            health.write_text(json.dumps({'last_success_at': '2026-12-03T09:34:28+00:00'}))
+            def partial(*args, **kwargs):
+                data.write_text(json.dumps({**original,
+                    'refresh_diagnostics': {'entry_source': 'monthly_results_only'},
+                    'odds_feed': {'status': 'unavailable'}}))
+                return subprocess.CompletedProcess([], 2)
+            self.assertEqual(run_refresh(data, health, partial), 1)
+            record = json.loads(health.read_text())
+            self.assertTrue(record['settlement_recovery'])
+            self.assertTrue(record['content_changed'])
+            self.assertEqual(record['status'], 'failed')
+            self.assertEqual(record['odds_status'], 'unavailable')
+            self.assertEqual(record['error_code'], 'daily_unavailable_monthly_reconciled')
+            self.assertEqual(record['last_success_at'], '2026-12-03T09:34:28+00:00')
+
     def test_empty_history_is_reported_without_running_update(self):
         with tempfile.TemporaryDirectory() as folder:
             data, health = Path(folder) / 'predictions.json', Path(folder) / 'health.json'
