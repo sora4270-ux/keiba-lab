@@ -44,4 +44,27 @@ fetch('./data/auto/nar_shards/paired_allocation_audit.json',{cache:'no-store'}).
  allocationPanel.appendChild(wrap);
  const note=document.createElement('p');note.textContent='同じ保存買い目・同じ仮想予算の比較です。今後の利益や個別購入金額を示すものではありません。';allocationPanel.appendChild(note);
 }).catch(()=>{document.getElementById('allocation-audit-status').textContent='比較データを確認できません。実資金投入は不可。';});
+
+const forward=document.createElement('details');
+forward.id='nar-forward-review';
+forward.innerHTML='<summary>競馬場別・固定条件の新規検証</summary><p id="forward-review-status" role="status">検証データを取得中…</p>';
+el.appendChild(forward);
+fetch('./data/auto/nar_forward_review.json',{cache:'no-store'}).then(r=>{
+ if(!r.ok)throw Error('未配信');return r.json();
+}).then(x=>{
+ if(x.policy!=='venue_forward_v1'||x.real_money_allowed!==false||!x.candidates||x.start!=='2026-12-04'||x.end_exclusive!=='2027-01-03')throw Error('検証条件不一致');
+ const labels={oi_win:'大井・単勝本命',kasamatsu_win:'笠松・単勝本命',nagoya_wide:'名古屋・多頭数ワイド上位3頭BOX',mizusawa_wide:'水沢・ワイド上位2頭',kawasaki_trifecta:'川崎・保存三連単先頭1点',kanazawa_value:'金沢・保存三連複オッズ条件'};
+ const valid=m=>m&&Number.isInteger(m.races)&&m.races>=0&&Number.isInteger(m.days)&&m.days>=0&&Number.isInteger(m.stake_yen)&&m.stake_yen>=0&&Number.isInteger(m.return_yen)&&m.return_yen>=0&&(m.stake_yen===0?m.roi_percent===null:Number.isFinite(m.roi_percent)&&Math.abs(m.roi_percent-100*m.return_yen/m.stake_yen)<.011);
+ const rows=Object.entries(labels).map(([key,name])=>{
+  const m=x.candidates[key]?.metrics;
+  if(!valid(m))throw Error('集計値不正');
+  const ci=m.daily_cluster_bootstrap_roi_95_percent;
+  return [name,m.races+'R / '+m.days+'日',m.roi_percent===null?'未計算':m.roi_percent.toFixed(2)+'%',money(m.net_yen),money(m.max_drawdown_yen),Array.isArray(ci)?ci.map(Number).map(n=>n.toFixed(1)+'%').join('〜'):'未計算',m.races<100||m.days<10?'標本不足':'要審査・未採用'];
+ });
+ document.getElementById('forward-review-status').textContent='固定期間：2026/12/4〜2027/1/2。事前観測 '+Number(x.observation_count)+'件。公式払戻照合済みのみ集計、過去の黒字条件の再現性を検証。Git記録は独立時刻認証ではありません。実資金投入不可。更新 '+String(x.generated_at);
+ const wrap=document.createElement('div');wrap.className='scroll';
+ wrap.innerHTML='<table class="ledger-table"><thead><tr>'+['条件','検証数','回収率','仮想収支','最大DD','95%区間（参考）','判定'].map(v=>'<th>'+esc(v)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
+ forward.appendChild(wrap);
+ const note=document.createElement('p');note.textContent='少数標本や複数比較による偶然の利益に注意。未予想・事後補完・観測不一致・取消/同着等は集計対象外。';forward.appendChild(note);
+}).catch(()=>{document.getElementById('forward-review-status').textContent='新規検証結果は未配信または確認できません。実資金運用への採用は行いません。';});
 })();
