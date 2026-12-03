@@ -108,8 +108,9 @@ async function run() {
     assert.equal(await page.locator('#nar-races .nar-pick').count(),5,'all five pre-race marks are shown');
     assert.match(await page.locator('#nar-races .nar-line').innerText(),/☆ 注/);
     assert.match(await page.locator('#nar-races .nar-line').innerText(),/△ 連下/);
-    assert.equal(await page.locator('#nar-races .confidence-tag').textContent(),'信頼度 B','NAR grade is capped without pre-race odds evidence');
-    assert.deepEqual(await mainBets.locator('dt').allTextContents(),['単勝','複勝','馬連','馬単','ワイド']);
+    assert.equal(await page.locator('#nar-races .confidence-tag').getAttribute('data-confidence'),'B','NAR grade is capped without pre-race odds evidence');
+    assert.match(await page.locator('#nar-races .confidence-tag').textContent(),/本命信頼度 50\.0% B/);
+    assert.equal(await mainBets.locator('dt').count(),0,'single through wide tickets are omitted from the compact forecast');
     const trio=mainBets.locator('.bet-section').nth(0);
     const trifecta=mainBets.locator('.bet-section').nth(1);
     assert.match(await trio.locator('summary').innerText(),/三連複.*フォーメーション.*1点/);
@@ -308,14 +309,15 @@ async function run() {
     await page.waitForFunction(()=>document.querySelector('#jra-auto-status')?.textContent?.includes('接続済み'),null,{timeout:12000});
     assert.ok((await page.locator('#jra-auto-status').innerText()).includes('接続済み'),'licensed feed status');
     assert.ok((await page.locator('#jra-auto-races').innerText()).includes('テスト一号'),'server-side JRA drafts appear without manual input');
-    assert.equal(await page.locator('#jra-auto-races .confidence-tag').textContent(),'信頼度 A');
+    assert.equal(await page.locator('#jra-auto-races .confidence-tag').getAttribute('data-confidence'),'A');
+    assert.match(await page.locator('#jra-auto-races .confidence-tag').textContent(),/本命信頼度 50\.0% A/);
     assert.match(await page.locator('#jra-auto-races').innerText(),/三連複.*フォーメーション/);
     await page.locator('.tab[data-tab="predict"]').click();
     await page.locator('#load-sample').click();
     await page.locator('#run-prediction').click();
-    assert.equal(await page.locator('#manual-bets dt').count(),5);
+    assert.equal(await page.locator('#manual-bets dt').count(),0);
     assert.equal(await page.locator('#manual-bets .bet-section').count(),2);
-    assert.match(await page.locator('#manual-confidence').textContent(),/^信頼度 [SABC]$/);
+    assert.match(await page.locator('#manual-confidence').textContent(),/^本命信頼度 \d+(?:\.\d+)?% [SABC]$/);
     assert.deepEqual(errors,[],'no uncaught JavaScript errors');
     console.log('PASS mobile Chromium: home counts, race countdown, refresh, active dock, NAR/JRA filters, reset and prediction/result switches');
   }finally{
