@@ -33,10 +33,18 @@ jobs:
           git add data/auto/nar_forward_review.json
           if ! git diff --cached --quiet; then
             git commit -m "Publish fixed forward paper review"
-            git pull --rebase
-            git push
+            # The forecast workflow writes main independently. Retry a rejected
+            # push after rebasing instead of dropping the completed audit.
+            for attempt in 1 2 3 4 5; do
+              git pull --rebase origin main
+              if git push origin HEAD:main; then exit 0; fi
+              sleep "$((attempt * 3))"
+            done
+            echo '::error::Could not publish diagnostic report after five attempts.'
+            exit 1
           fi
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: fixed-forward-paper-review
           path: data/auto/nar_forward_review.json
