@@ -19,6 +19,7 @@ import tempfile
 import time
 from urllib.parse import urlencode
 import urllib.request
+import urllib.error
 import zipfile
 from zoneinfo import ZoneInfo
 from odds_encoding import detect_odds_csv_encoding
@@ -1816,10 +1817,28 @@ def main():
     phase_start = started
     # Capture the clock AFTER network fetches, so a slow ZIP download cannot
     # produce forecasts timestamped before the T-5 cutoff retroactively.
-    source_bytes = fetch_daily_zip()
+    entry_source = "daily"
+    try:
+        source_bytes = fetch_daily_zip()
+    except urllib.error.HTTPError as exc:
+        if exc.code not in (404, 410, 500, 502, 503, 504):
+            raise
+        # Official monthly archive is a results-only recovery path. Never
+        # use it for live forecasts or present it as a fresh daily feed.
+        day = dt.datetime.now(JST).date()
+        monthly_url = BASE_URL.split("?", 1)[0] + "?" + urlencode(
+            {"type": "monthly", "k_year": day.year, "k_month": f"{day.month:02d}"})
+        print(f"NAR daily HTTP {exc.code}; attempting official monthly settlement only", file=sys.stderr)
+        source_bytes = fetch_daily_zip(monthly_url)
+        entry_source = "monthly_results_only"
     entry_observed_at = dt.datetime.now(JST)
     tables = load_zip_tables(source_bytes)
     races = parse_races(tables)
+    if entry_source == "monthly_results_only":
+        races = [race for race in races
+                 if race["date"] == entry_observed_at.date().isoformat()
+                 and race["start"] <= entry_observed_at
+                 and settled_orders(race["horses"])]
     if not races:
         raise RuntimeError("有効なレースがありません。CSV形式か配信状況を確認してください")
     for race in races:
@@ -1857,6 +1876,8 @@ def main():
     odds_status = "unavailable"
     odds_diagnostics = {}
     try:
+        if entry_source != "daily":
+            raise ValueError("monthly settlement only; live quotes not refreshed")
         odds_archive = fetch_daily_zip(ODDS_URL, MAX_ODDS_DOWNLOAD)
         phases["odds_download_seconds"] = round(time.monotonic() - phase_start, 3)
         phase_start = time.monotonic()
@@ -1878,6 +1899,7 @@ def main():
                         "checked_at": now.isoformat(timespec="seconds"), "diagnostics": odds_diagnostics}
     out["refresh_diagnostics"] = {
         "observed_at": now.isoformat(timespec="seconds"),
+        "entry_source": entry_source,
         "phase_seconds": phases,
         "elapsed_before_write_seconds": round(time.monotonic() - started, 3),
         "quote_coverage": upcoming_quote_coverage(races, odds_index, now),
@@ -1905,6 +1927,10 @@ def main():
             if temp_name is not None and os.path.exists(temp_name):
                 os.unlink(temp_name)
     print(f"NAR calendar entries: {len(out['schedule'])}; NAR races: {len(races)}, preliminary: {len(out['drafts'])}, newly frozen: {added}, newly settled: {settled_count}, market/payout updates: {payout_count}; total frozen: {out['summary']['predicted']}, settled: {out['summary']['settled']}")
+
+    if entry_source != "daily":
+        # Persist verified settlements, but do not mark the live feed healthy.
+        sys.exit(2)
 
 
 if __name__ == "__main__":
