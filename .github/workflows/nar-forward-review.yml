@@ -1,0 +1,42 @@
+name: NAR fixed forward paper review
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '42 18 * * *'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/audit_nar_forward_review.py'
+      - '.github/workflows/nar-forward-review.yml'
+permissions:
+  contents: write
+concurrency:
+  group: nar-forward-paper-review
+  cancel-in-progress: false
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate fixed policy and cutoff rules
+        run: python scripts/audit_nar_forward_review.py selftest
+      - name: Independently reconcile official monthly payouts
+        run: python scripts/audit_nar_forward_review.py report
+      - name: Publish diagnostic report only
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/auto/nar_forward_review.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Publish fixed forward paper review"
+            git pull --rebase
+            git push
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fixed-forward-paper-review
+          path: data/auto/nar_forward_review.json
