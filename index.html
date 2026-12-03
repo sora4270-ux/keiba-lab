@@ -2218,19 +2218,33 @@ function narRender(data,localCopy=false){
  const finished=forecastResultRows(viewed,'results').sort((a,b)=>Date.parse(b.start_at)-Date.parse(a.start_at));
  const pending=[...viewed,...viewedPreviews].filter(r=>!r.result&&Date.parse(r.start_at)<=Date.now()).sort((a,b)=>Date.parse(b.start_at)-Date.parse(a.start_at));
  const predictedIds=new Set([...viewed,...viewedPreviews].map(r=>r.id));
- const unpredicted=scheduled.filter(r=>!predictedIds.has(r.id)).map(r=>({...r,_scheduleOnly:true}));
+ const backfill=new Map((Array.isArray(data.retrospective_missing)?data.retrospective_missing:[]).filter(r=>r?.policy==='prior_day_form_reconstruction_v1').map(r=>[r.id,r]));
+ const unpredicted=scheduled.filter(r=>!predictedIds.has(r.id)).map(r=>({...r,_scheduleOnly:true,_reconstruction:backfill.get(r.id)}));
  const futureUnpredicted=unpredicted.filter(r=>Date.parse(r.start_at)>Date.now());
  const pastUnpredicted=unpredicted.filter(r=>Date.parse(r.start_at)<=Date.now());
  const front=[...upcoming,...futureUnpredicted].sort((a,b)=>Date.parse(a.start_at)-Date.parse(b.start_at));
  const evidenceByVenueDate=new Map();
- const shown=mode==='results'?finished.slice(0,60):[...front.slice(0,40),...pending.slice(0,10),...pastUnpredicted.sort((a,b)=>Date.parse(b.start_at)-Date.parse(a.start_at)).slice(0,10),...finished.slice(0,30)];
+ const reconstructed=pastUnpredicted.filter(r=>r._reconstruction);
+ const backfillCount=reconstructed.filter(r=>r._reconstruction.status==='retrospective').length;
+ const resultBackfill=reconstructed.filter(r=>Array.isArray(r._reconstruction.official_result));
+ const shown=mode==='results'?[...finished,...resultBackfill].sort((a,b)=>Date.parse(b.start_at)-Date.parse(a.start_at)).slice(0,60):[...front.slice(0,40),...pending.slice(0,10),...pastUnpredicted.sort((a,b)=>Date.parse(b.start_at)-Date.parse(a.start_at)).slice(0,40),...finished.slice(0,30)];
  $('nar-count').textContent=mode==='results'?'確定結果 '+finished.length+'R ／ 予想確定 '+viewed.length+'R':'開催情報 '+(viewed.length+viewedPreviews.length+unpredicted.length)+'R ／ 事前予想 '+viewedPreviews.length+'R ／ 確定予想 '+viewed.length+'R ／ 未予想 '+unpredicted.length+'R';
+ $('nar-count').textContent+=' ／ 事後補完 '+backfillCount+'R（成績集計外）';
  if(!shown.length){
   const historical=mode==='results'&&latestConfirmedDate;
   $('nar-races').innerHTML='<div class="empty">'+(mode==='results'?'この条件で確定結果が取得できたレースはまだありません。':'この条件で予想・開催情報はまだ登録されていません。')+(historical?'<div style="margin-top:12px"><button type="button" class="btn primary sm" data-show-all-results="nar" data-results-date="latest">直近の確定結果を見る</button></div>':'')+'</div>';return;
  }
  renderBetCards($('nar-races'),shown.map(r=>{
   if(r._scheduleOnly){
+   const reconstructed=r._reconstruction;
+   if(reconstructed){
+    const ranks=Array.isArray(reconstructed.ranking)?reconstructed.ranking:[];
+    const result=Array.isArray(reconstructed.official_result)?esc(reconstructed.official_result.join(' → ')):'結果未確認';
+    const coverage=esc(String(reconstructed.covered??0)+'/'+String(reconstructed.field_size??0)+'頭');
+    return '<div class="nar-race nar-unpredicted"><div class="nar-race-head"><strong>'+esc(r.date+' '+r.venue+' '+r.race_no+'R')+'</strong><span class="pill gray">事後補完・集計対象外</span></div><p class="tiny muted">前日以前の近走成績のみで再計算（当日オッズ・着順不使用）。補完時刻 '+esc(String(reconstructed.reconstructed_at||'').replace('T',' ').slice(0,19))+' ／ 成績取得 '+coverage+'</p>'+
+     (ranks.length?'<div class="nar-line">'+ranks.map((h,i)=>'<span class="nar-pick"><b>'+esc(String(i+1)+'位')+'</b> '+esc(h.no)+'番 '+esc(h.name||'')+'<small>過去成績スコア '+esc(Number(h.prior_form_score).toFixed(3))+'</small></span>').join('')+'</div>':'<p>近走成績不足のため順位は補完できません。</p>')+
+     '<p>公式着順：'+result+'</p><p class="tiny muted">事前予想ではありません。通常の的中率・回収率には含めません。</p></div>';
+   }
    const label=Date.parse(r.start_at)-Date.now()>300000?'事前予想の準備中':'締切到達・未予想';
    return '<div class="nar-race nar-unpredicted"><div class="nar-race-head"><strong>'+esc(r.date+' '+r.venue+' '+r.race_no+'R')+'</strong><span class="pill gray">'+label+'</span></div><div class="muted tiny">発走予定 '+esc(String(r.start_at||'').replace('T',' ').slice(0,16))+' ／ 予想締切 '+esc(frozenCutoffLabel(r))+'</div><p>開催情報のみ取得しました。出馬表が確認でき次第、事前予想と買い目を公開します。発走5分前までに事前予想が作成されなかったレースは集計しません。</p></div>';
   }
@@ -2358,7 +2372,7 @@ async function narRefresh(silent=false){
   }
   narRender(data);
   $('nar-last-check').textContent='最終確認：'+new Date().toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'})+' ／ 画面表示中は約2分ごとに新規レースを確認';
-  try{localStorage.setItem('keiba_lab_nar_auto_preview',JSON.stringify({...data,races:data.races.slice(0,70),drafts:(data.drafts||[]).slice(0,120),schedule:(data.schedule||[]).slice(-200)}));}catch(e){}
+  try{localStorage.setItem('keiba_lab_nar_auto_preview',JSON.stringify({...data,races:data.races.slice(0,70),drafts:(data.drafts||[]).slice(0,120),schedule:(data.schedule||[]).slice(-200),retrospective_missing:(data.retrospective_missing||[]).slice(0,80)}));}catch(e){}
  }catch(e){
   let cached;try{cached=JSON.parse(localStorage.getItem('keiba_lab_nar_auto_preview')||'null');}catch(e){}
   if(narViewedData&&Array.isArray(narViewedData.races)){
