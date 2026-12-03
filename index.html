@@ -2161,7 +2161,7 @@ function narRender(data,localCopy=false){
    && Date.parse(r.cutoff_at)-Date.parse(r.predicted_at)>15*60000);
  const missedLabel=unavailable.length?' ／ 未予想 '+unavailable.length+'R（'+unavailable.slice(0,5).map(r=>r.venue+r.race_no+'R').join('・')+(unavailable.length>5?'ほか':'')+'）':' ／ 未予想0R';
  const oddsCoverage=viewed.filter(r=>Array.isArray(r.market_at_lock?.horses)&&r.market_at_lock.horses.length>0).length;
- $('nar-coverage').textContent='開催情報 '+scheduled.length+'R ／ 事前予想＋確定予想 '+(scheduled.length-unavailable.length)+'R'+missedLabel+(stale.length?' ／ ⚠ 締切より15分超前の予想 '+stale.length+'R':'')+(viewed.length?' ／ 発走前オッズを使った確定予想 '+oddsCoverage+'/'+viewed.length+'R':'')+'。過去の未予想レースは後から補完しません。';
+ $('nar-coverage').textContent='開催情報 '+scheduled.length+'R ／ 事前予想＋確定予想 '+(scheduled.length-unavailable.length)+'R'+missedLabel+(stale.length?' ／ ⚠ 締切より15分超前の予想 '+stale.length+'R':'')+(viewed.length?' ／ 発走前オッズを使った確定予想 '+oddsCoverage+'/'+viewed.length+'R':'')+'。事後補完は通常の予想件数・成績に含めません。';
  let ss=data?.summary||{};
  const cards=[['win','単勝・本命1点'],['quinella','馬連・上位2頭'],['exacta','馬単・上位2頭'],['trio','三連複・本線1点'],['trio_multi','三連複・保存候補'],['trifecta','三連単・保存候補']];
  if(venue!=='all'||date!=='all'||raceNumber!=='all'){
