@@ -83,17 +83,22 @@ def run_refresh(data=DATA, health=HEALTH, run=subprocess.run, clock=timestamp):
         else:
             result = run([sys.executable, 'scripts/update_nar.py'], check=False, timeout=900)
             code = result.returncode
-            if code:
+            if code not in (0, 2):
                 error = 'refresh_failed'
             else:
                 payload = json.loads(data.read_text(encoding='utf-8'))
                 if payload.get('schema_version') != 1 or not isinstance(payload.get('races'), list):
                     raise ValueError('Invalid forecast output')
+                if code == 2:
+                    if (payload.get('refresh_diagnostics') or {}).get('entry_source') != 'monthly_results_only':
+                        raise ValueError('Unverified partial refresh')
+                    error = 'daily_unavailable_monthly_reconciled'
     except subprocess.TimeoutExpired:
         error = 'timeout'
     except (OSError, ValueError):
         error = 'invalid_output_or_execution'
     success = code == 0 and error is None
+    partial = code == 2 and error == 'daily_unavailable_monthly_reconciled'
     completed = clock()
     history_meta = inspect(data)
     record = {
@@ -104,8 +109,9 @@ def run_refresh(data=DATA, health=HEALTH, run=subprocess.run, clock=timestamp):
         'last_failure_at': previous.get('last_failure_at') if success else completed,
         'consecutive_failures': 0 if success else int(previous.get('consecutive_failures', 0)) + 1,
         'status': 'success' if success else 'failed',
-        'content_changed': data.read_bytes() != before if success else None,
-        'odds_status': payload.get('odds_feed', {}).get('status', 'unknown') if success else 'unknown',
+        'content_changed': data.read_bytes() != before if success or partial else None,
+        'odds_status': payload.get('odds_feed', {}).get('status', 'unknown') if success or partial else 'unknown',
+        'settlement_recovery': partial,
         # Never publish exception strings, request URLs, or credentials.
         'error_code': error,
         'history_status': history_meta['status'],
