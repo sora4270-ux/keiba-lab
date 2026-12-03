@@ -2078,17 +2078,19 @@ function narRender(data,localCopy=false){
  const calendar=Array.isArray(data?.schedule)?data.schedule.filter(r=>r&&typeof r.id==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(r.date||'')):[];
  const stamp=typeof data?.updated_at==='string'?Date.parse(data.updated_at):NaN;
  const old=Number.isFinite(stamp)&&now.getTime()-stamp>24*60*60*1000;
+ const contentDelayed=Number.isFinite(stamp)&&now.getTime()-stamp>15*60000&&calendar.some(r=>r.date===jstRaceToday()&&Date.parse(r.start_at)>now.getTime());
  const learned=data?.learning&&Number.isFinite(Number(data.learning.form_training_races));
  const status=['配信元：NAR公式CSV',learned?'新規予想：発走前オッズ＋過去成績の確率補正（オッズ欠損時は過去成績のみ）':'予想モデル：旧方式（過去成績による未学習推定）'];
  if(learned)status.push('確率補正の学習元：照合済み'+Number(data.learning.form_training_races)+'R ／ 発走前オッズの学習元：'+Number(data.learning.market_training_races)+'R');
  if(Number.isFinite(stamp))status.push('最後の新規予想・結果更新：'+new Date(stamp).toLocaleString('ja-JP'));
  if(old)status.push('データが24時間以上更新されていません');
+ else if(contentDelayed)status.push('⚠ 予想内容の更新から15分超。最新の取得処理の状態も確認してください');
  status.push('事前予想 '+previews.length+'R ／ 確定予想 '+arr.length+'R ／ 最終確定締切：発走5分前');
  if(localCopy)status.push('端末内キャッシュから表示中（最大70件のため競馬場別集計が一部になる場合があります）');
  $('nar-status').textContent=status.join(' ／ ');
  const confirmedResults=arr.filter(r=>Array.isArray(r.result)&&r.result.length===3).length;
  const updatedLabel=Number.isFinite(stamp)?new Date(stamp).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'不明';
- $('quick-live-summary').textContent='地方競馬：事前予想 '+previews.length+'R ／ 確定予想 '+arr.length+'R ／ 結果照合 '+confirmedResults+'R ／ 開催情報 '+calendar.length+'R　｜　更新 '+updatedLabel+(localCopy?'（保存済み）':'')+(old?' ⚠ 24時間以上前':'')+'　※取得済み情報';
+ $('quick-live-summary').textContent='地方競馬：事前予想 '+previews.length+'R ／ 確定予想 '+arr.length+'R ／ 結果照合 '+confirmedResults+'R ／ 開催情報 '+calendar.length+'R　｜　更新 '+updatedLabel+(localCopy?'（保存済み）':'')+(old?' ⚠ 24時間以上前':contentDelayed?' ⚠ 予想内容の更新から15分超':'')+'　※取得済み情報';
  const nextMap=new Map(),nowMillis=Date.now(),today=jstRaceToday();
  for(const r of [...calendar,...previews,...arr]){
   const when=Date.parse(r.start_at);
@@ -2327,6 +2329,19 @@ async function narHealthRefresh(){
   $('nar-refresh-health').textContent='更新処理：稼働記録を取得できません。処理の成功・失敗は未確認です。';
  }finally{clearTimeout(timer);}
 }
+async function narFetchPayload(url,minimumStamp=NaN){
+ const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),30000);
+ try{
+  const res=await fetch(url+'?v='+Date.now(),{cache:'no-store',credentials:'omit',signal:controller.signal});
+  if(!res.ok)throw Error('HTTP '+res.status);
+  const body=await res.text();
+  if(body.length>32*1024*1024)throw Error('自動予想データが32MiBを超えています');
+  const data=JSON.parse(body);
+  if(data?.schema_version!==1||!Array.isArray(data.races)||!data.summary)throw Error('データの形式が不正です');
+  if(Number.isFinite(minimumStamp)&&(!Number.isFinite(Date.parse(data.updated_at))||Date.parse(data.updated_at)<minimumStamp))throw Error('取得データが現在の表示より古いです');
+  return data;
+ }finally{clearTimeout(timer);}
+}
 let narFetching=false,narLastPollAt=0;
 async function narRefresh(silent=false){
  if(narFetching)return;
@@ -2334,17 +2349,23 @@ async function narRefresh(silent=false){
  const btn=$('nar-refresh');btn.disabled=true;
  if(!silent)$('nar-status').textContent='公式データ由来の予想・集計を取得中...';
  try{
-  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
-  let res;try{res=await fetch(NAR_AUTO_URL+'?v='+Date.now(),{cache:'no-store',credentials:'omit',signal:controller.signal});}finally{clearTimeout(timer);}
-  if(!res.ok)throw Error(res.status===404?'自動予想ファイルがまだ作成されていません':'HTTP '+res.status);
-  const text=await res.text();if(text.length>32*1024*1024)throw Error('自動予想データが32MiBを超えています。データ配信を確認してください');
-  const data=JSON.parse(text);if(data?.schema_version!==1||!Array.isArray(data.races)||!data.summary)throw Error('データの形式が不正です');
+  const minimumStamp=Date.parse(narViewedData?.updated_at);
+  let data;
+  try{data=await narFetchPayload(NAR_AUTO_URL,minimumStamp);}
+  catch(primary){
+   if(NAR_AUTO_URL.startsWith('./'))throw primary;
+   data=await narFetchPayload('./data/auto/nar_predictions.json',minimumStamp);
+  }
   narRender(data);
   $('nar-last-check').textContent='最終確認：'+new Date().toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'})+' ／ 画面表示中は約2分ごとに新規レースを確認';
   try{localStorage.setItem('keiba_lab_nar_auto_preview',JSON.stringify({...data,races:data.races.slice(0,70),drafts:(data.drafts||[]).slice(0,120),schedule:(data.schedule||[]).slice(-200)}));}catch(e){}
  }catch(e){
   let cached;try{cached=JSON.parse(localStorage.getItem('keiba_lab_nar_auto_preview')||'null');}catch(e){}
-  if(cached&&Array.isArray(cached.races)){narRender(cached,true);$('nar-status').textContent+=' ／ 最新版の取得失敗：'+e.message;}
+  if(narViewedData&&Array.isArray(narViewedData.races)){
+   narRender(narViewedData,narViewedCached);
+   $('nar-status').textContent+=' ／ ⚠ 最新版の取得失敗：'+e.message+'。直前に取得したデータを維持しています';
+   $('quick-live-summary').textContent+=' ／ ⚠ 最新取得失敗';
+  }else if(cached&&Array.isArray(cached.races)){narRender(cached,true);$('nar-status').textContent+=' ／ 最新版の取得失敗：'+e.message;$('quick-live-summary').textContent+=' ／ ⚠ 最新取得失敗';}
   else{$('nar-status').textContent='まだ自動予想データを取得できません：'+e.message+'。GitHub Actionsの稼働状況を確認してください。';$('quick-live-summary').textContent='地方競馬データの取得に失敗しました。更新ボタンで再取得できます。';$('nar-races').innerHTML='<div class="empty">自動予想の初回生成待ちです。地方競馬の公式データ取得が成功すると表示されます。</div>';$('quick-next-race').innerHTML='<div><strong>開催情報が取得できていません</strong><small>地方競馬の更新ボタンから再確認できます。</small></div>';}
  }finally{await narHealthRefresh();btn.disabled=false;narFetching=false;}
 }
