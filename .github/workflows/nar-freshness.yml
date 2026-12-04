@@ -1,7 +1,7 @@
 name: NAR freshness watchdog
 on:
   schedule:
-    - cron: '25 0-13,21-23 * * *'
+    - cron: '10,25,40,55 0-13,21-23 * * *'
   workflow_dispatch:
   push:
     branches: [main]
@@ -11,6 +11,7 @@ on:
       - '.github/workflows/nar-freshness.yml'
 permissions:
   contents: read
+  actions: write
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -21,7 +22,24 @@ jobs:
           python-version: '3.12'
       - name: Test watchdog logic
         run: python -m unittest discover -s tests -p 'nar_freshness_test.py'
-      - name: Check forecast freshness (scheduled runs only)
+      - name: Check freshness and recover a missed refresh
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
-          python scripts/check_nar_freshness.py --max-age-minutes 180
+          set -euo pipefail
+          if python scripts/check_nar_freshness.py --max-age-minutes 15; then exit 0; fi
+          active=0
+          for status in queued in_progress waiting requested pending; do
+            count=$(gh run list --workflow nar-auto.yml --branch main --status "$status" --limit 10 --json databaseId --jq 'length')
+            active=$((active + count))
+          done
+          if (( active > 0 )); then
+            echo '::warning::NAR refresh is stale; an existing run is queued or active. No duplicate recovery dispatched.'
+          else
+            gh workflow run nar-auto.yml --ref main
+            echo '::warning::NAR refresh was stale; dispatched recovery workflow.'
+          fi
+          # A recovery request is not evidence that the data is fresh.
+          exit 1
