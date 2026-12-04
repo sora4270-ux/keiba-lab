@@ -12,6 +12,19 @@ const base='https://sora4270-ux.github.io/keiba-lab/';
   const res=await page.goto(base+'?mobile-check='+Date.now(),{waitUntil:'domcontentloaded',timeout:90000});
   assert.ok(res?.ok(),'public site HTTP success');
   const data=await dataPromise;
+  // A rendered historical result must never be mistaken for a recovered live feed.
+  const healthResponse=await page.request.get(base+'data/auto/nar_health.json?check='+Date.now(),{timeout:30000});
+  assert.ok(healthResponse.ok(),'public health JSON HTTP success');
+  const health=await healthResponse.json();
+  const now=new Date();
+  const jst=new Date(now.getTime()+9*3600000);
+  const clock=jst.getUTCHours()*60+jst.getUTCMinutes();
+  const age=(now.getTime()-Date.parse(health.last_success_at))/60000;
+  if(clock>=6*60+15&&clock<23*60+40){
+    assert.equal(health.status,'success','latest public refresh must be successful');
+    assert.ok(Number.isFinite(age)&&age>=-5&&age<=15,'public data freshness: '+age.toFixed(1)+' minutes');
+  }
+  console.log(JSON.stringify({publicHealth:health.status,lastSuccessAt:health.last_success_at,ageMinutes:Math.round(age*10)/10}));
   await page.waitForFunction(()=>document.querySelector('#nar-count')?.textContent.includes('開催情報'),null,{timeout:90000});
   await page.locator('.mobile-dock [data-jump="nar"][data-display="results"]').click();
   const sealed=data.races.filter(r=>Array.isArray(r.result)&&r.result.length===3);
@@ -21,6 +34,10 @@ const base='https://sora4270-ux.github.io/keiba-lab/';
   assert.ok(dates.length,'live feed contains verified results');
   const today=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Tokyo'});
   const latest=dates.filter(d=>d<=today).at(-1);
+  const completedSchedule=(data.schedule||[]).filter(r=>r.date===today&&Date.parse(r.start_at)<Date.now()-30*60000);
+  const resultIds=new Set([...sealed,...resultOnly].map(r=>r.id));
+  const outstanding=completedSchedule.filter(r=>!resultIds.has(r.id)).map(r=>r.venue+' '+r.race_no+'R');
+  console.log(JSON.stringify({scheduledOver30Minutes:completedSchedule.length,unconfirmedResults:outstanding}));
   await page.locator('#nar-view-date').selectOption(latest===today?'today':latest);
   const count=sealed.filter(r=>r.date===latest).length;
   const only=resultOnly.filter(r=>r.date===latest).length;
