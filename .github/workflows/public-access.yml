@@ -1,0 +1,46 @@
+name: KEIBA LAB public access watchdog
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/public-access.yml'
+  workflow_dispatch:
+  schedule:
+    - cron: '17 * * * *'
+permissions:
+  contents: read
+jobs:
+  public-http:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check public DNS, HTTPS and app entry
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=https://sora4270-ux.github.io/keiba-lab/
+          echo 'Public DNS:'
+          getent ahosts sora4270-ux.github.io
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          check() {
+            local path="$1" output="$2"
+            local code
+            echo "GET ${base}${path}"
+            code=$(curl --silent --show-error --location --max-redirs 3 --connect-timeout 10 --max-time 35 --retry 2 --retry-delay 3 --retry-max-time 60 --output "$output" --write-out '%{http_code}' "${base}${path}")
+            echo "HTTP $code; $(wc -c < "$output") bytes"
+            test "$code" = 200
+          }
+          check "" "$tmp/root.html"
+          grep -qi '<title>KEIBA LAB' "$tmp/root.html"
+          check index.html "$tmp/index.html"
+          grep -qi '<title>KEIBA LAB' "$tmp/index.html"
+          check manifest.webmanifest "$tmp/manifest.json"
+          python3 -m json.tool "$tmp/manifest.json" >/dev/null
+          check sw.js "$tmp/sw.js"
+          grep -q 'addEventListener' "$tmp/sw.js"
+          check race-intel.js "$tmp/race-intel.js"
+          check race-simulator.js "$tmp/race-simulator.js"
+          check data/auto/nar_predictions.json "$tmp/nar.json"
+          python3 -m json.tool "$tmp/nar.json" >/dev/null
+          echo 'Public HTML, PWA, scripts and NAR JSON passed.'
