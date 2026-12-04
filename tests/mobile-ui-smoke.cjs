@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
-const { chromium } = require('playwright');
+const { chromium, webkit, devices } = require('playwright');
 
 async function run() {
   const root=process.cwd();
@@ -184,6 +184,42 @@ async function run() {
     assert.equal(await page.locator('#nar-view-number').inputValue(),'all','reset race-number filter');
     assert.equal(await page.locator('#nar-view-date').inputValue(),'today','reset race date');
 
+    // Confirm that a real official outcome without a frozen prediction remains visible and excluded from ROI.
+    mock.schedule.push({id:'ui-official-only',date:today,venue:'園田',race_no:3,
+      start_at:new Date(Date.now()-3600000).toISOString(),
+      official_result:[3,2,1],official_payouts:{trio:1450,trifecta:7200}});
+    await page.waitForFunction(()=>!document.querySelector('#nar-refresh').disabled);
+    await page.locator('#nar-refresh').click();
+    await page.waitForFunction(()=>document.querySelector('#nar-count').textContent.includes('予想なし結果 1R'));
+    const officialCard=page.locator('#nar-races .nar-unpredicted').filter({hasText:'園田 3R'});
+    assert.ok(await officialCard.isVisible());
+    assert.match(await officialCard.innerText(),/公式着順：3 → 2 → 1/);
+    assert.match(await officialCard.innerText(),/三連複 1,450円/);
+    assert.match(await officialCard.innerText(),/集計対象外/);
+    assert.match(await page.locator('#nar-count').innerText(),/確定結果 2R.*予想照合 1R/);
+
+    // iPhone-class WebKit checks the same result flow, not just Chromium's mobile viewport.
+    const safari=await webkit.launch({headless:true});
+    try {
+      const iphone=await safari.newPage({...devices['iPhone 13'],serviceWorkers:'block'});
+      const safariErrors=[];
+      iphone.on('pageerror',err=>safariErrors.push(err.message));
+      await iphone.route('**/data/auto/nar_predictions.json*',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(mock)}));
+      await iphone.route('**/data/auto/nar_health.json*',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(healthFixture)}));
+      await iphone.route('**/data/auto/jra_predictions.json*',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(licensedJraFixture)}));
+      await iphone.goto('http://127.0.0.1:'+server.address().port+'/',{waitUntil:'domcontentloaded'});
+      await iphone.waitForFunction(()=>document.querySelector('#nar-count')?.textContent.includes('開催情報'));
+      await iphone.locator('.mobile-dock [data-jump="nar"][data-display="results"]').click();
+      await iphone.waitForFunction(()=>document.querySelector('#nar-count').textContent.includes('予想なし結果 1R'));
+      const resultCard=iphone.locator('#nar-races .nar-unpredicted').filter({hasText:'園田 3R'});
+      assert.ok(await resultCard.isVisible());
+      assert.match(await resultCard.innerText(),/公式着順：3 → 2 → 1/);
+      assert.match(await resultCard.innerText(),/三連複 1,450円/);
+      assert.ok(await iphone.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+2),'iPhone result view does not widen the page');
+      assert.deepEqual(safariErrors,[],'no uncaught WebKit errors');
+      console.log('PASS iPhone 13 WebKit: result tab, official-only result, payout, layout');
+    }finally{await safari.close();}
+
     const jraDock = page.locator('.mobile-dock [data-jump="jra"][data-display="results"]');
     const dockDiagnostic = await jraDock.evaluate(el=>{
       const box=el.getBoundingClientRect(),dock=el.closest('.mobile-dock');
@@ -272,6 +308,8 @@ async function run() {
     const raceSearch=new URL(await page.locator('#jra-list .jra-x-link').getAttribute('href'));
     assert.equal(raceSearch.origin,'https://x.com');
     assert.match(raceSearch.searchParams.get('q'),/^東京11R 予想 since:/);
+    // Odds detail is intentionally collapsed; verify that a phone user can open it.
+    await page.locator('#jra-list .forecast-details > summary').click();
     assert.ok((await page.locator('#jra-list').innerText()).includes('オッズ・人気順'),'JRA odds/popularity detail available');
     await page.emulateMedia({reducedMotion:'reduce'});
     const simulation=page.locator('#race-simulation');
