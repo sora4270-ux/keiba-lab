@@ -166,12 +166,77 @@ def contextual_accuracy(data, field="contextual_form", version="contextual_form_
             "note": "Prospective paired accuracy diagnostics only; timestamp checks are not independent authentication. No automatic promotion or ROI claim."}
 
 
+def calibration_holdout(rows):
+    """Train only on earlier settled races; evaluate untouched later dates.
+
+    Shadow audit only: never changes archived or live forecasts.
+    Rows: (start, settled, venue, ids, model probabilities, market probabilities, actual).
+    """
+    jst = dt.timezone(dt.timedelta(hours=9))
+    days = sorted({row[0].astimezone(jst).date() for row in rows})
+    report = {"status": "insufficient_data", "eligible_races": len(rows),
+              "days": len(days), "production_changed": False}
+    if len(days) < 10 or len(rows) < 250:
+        return report
+    boundary = dt.datetime.combine(days[int(len(days)*.7)], dt.time.min, tzinfo=jst)
+    train = [r for r in rows if r[0] < boundary and r[1] < boundary]
+    test = [r for r in rows if r[0] >= boundary]
+    if len(train) < 150 or len(test) < 100:
+        return report
+
+    def vector(row, weight, power):
+        model, market = row[4:6]
+        raw = [((1-weight)*p + weight*q)**power for p,q in zip(model, market)]
+        total = sum(raw)
+        return [v/total for v in raw]
+
+    def metrics(cohort, weight, power):
+        loss = brier = 0.
+        wins = podium = 0
+        for row in cohort:
+            ids, actual = row[3], row[6]
+            probs = vector(row, weight, power)
+            target = ids.index(actual[0])
+            loss -= math.log(max(probs[target], 1e-12))
+            brier += sum((p - (i == target))**2 for i,p in enumerate(probs))
+            top = ids[min(range(len(ids)), key=lambda i: (-probs[i], ids[i]))]
+            wins += top == actual[0]
+            podium += top in actual
+        n = len(cohort)
+        return {"races": n, "log_loss": round(loss/n, 8),
+                "brier": round(brier/n, 8), "win_rate_pct": round(100*wins/n, 2),
+                "top3_rate_pct": round(100*podium/n, 2)}
+
+    grid = [(w,p) for w in (0., .25, .5, .75, 1.) for p in (.8, 1., 1.2)]
+    # Tie-break toward the unchanged model. No validation metrics enter selection.
+    weight,power = min(grid, key=lambda pair: (
+        metrics(train,*pair)["log_loss"], abs(pair[1]-1), pair[0]))
+    def compare(cohort):
+        return {"model": metrics(cohort,0.,1.), "market": metrics(cohort,1.,1.),
+                "candidate": metrics(cohort,weight,power)}
+    comparison = compare(test)
+    candidate = comparison["candidate"]
+    base = comparison["model"]
+    market = comparison["market"]
+    report.update(status="evaluated_not_promoted", validation_start=boundary.date().isoformat(),
+                  training_races=len(train), validation_races=len(test),
+                  market_weight=weight, probability_power=power, validation=comparison,
+                  validation_by_venue={venue: compare(cohort)
+                      for venue in sorted({r[2] for r in test})
+                      if len(cohort := [r for r in test if r[2] == venue]) >= 20},
+                  improved_both_baselines=(candidate["log_loss"] < min(base["log_loss"],market["log_loss"])
+                      and candidate["brier"] < min(base["brier"],market["brier"])),
+                  note="Fixed grid; date holdout; no live promotion, ROI claim or independent timestamp proof.")
+    return report
+
+
 def market_benchmark(data):
     """Compare archived pre-lock model probabilities with the same market."""
     from collections import Counter
     ids_seen = Counter(r.get("id") for r in data["races"] if isinstance(r, dict))
     groups = {}
     excluded = Counter()
+    calibration_rows = []
     for r in data["races"]:
         try:
             if ids_seen[r["id"]] != 1 or r.get("result_alternatives") or r.get("status") == "draft":
@@ -199,6 +264,11 @@ def market_benchmark(data):
                     or not all(math.isfinite(market[i]) and 1<=market[i]<10000 for i in ids)):
                 excluded["invalid_inputs"] += 1
                 continue
+            # Full matching fields are required for the shadow calibration cohort.
+            if set(market) == set(ids):
+                m = [1/market[i] for i in ids]
+                calibration_rows.append((start, settled, r["venue"], ids,
+                                         [x/sum(p) for x in p], [x/sum(m) for x in m], actual))
             values = {}
             for label, raw in (("model", p), ("market", [1/market[i] for i in ids])):
                 total = sum(raw)
@@ -222,6 +292,7 @@ def market_benchmark(data):
             result[key][label] = {"wins":win,"top3":top3,"win_rate_pct":round(100*win/n,2),
                                   "top3_rate_pct":round(100*top3/n,2),"log_loss":round(loss/n,6)}
     return {"groups":result,"excluded":dict(excluded),
+            "calibration_holdout": calibration_holdout(calibration_rows),
             "note":"Historical paired accuracy only; no ROI or independent proof of pre-lock capture."}
 
 

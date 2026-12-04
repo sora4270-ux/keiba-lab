@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from inspect_nar_history import inspect, daily_audit, contextual_accuracy, market_benchmark, feature_coverage
+from inspect_nar_history import inspect, daily_audit, contextual_accuracy, market_benchmark, feature_coverage, calibration_holdout
 
 
 class HistoryInspectionTests(unittest.TestCase):
@@ -137,6 +137,32 @@ class HistoryInspectionTests(unittest.TestCase):
         self.assertEqual(report["skipped"]["missing_or_invalid"], 1)
         self.assertEqual(contextual_accuracy({"races": [good, good]})["groups"], {})
 
+
+    def test_calibration_holdout_has_strict_date_boundary(self):
+        import datetime as dt
+        tz = dt.timezone(dt.timedelta(hours=9))
+        rows = []
+        for day in range(1, 21):
+            start = dt.datetime(2026, 11, day, 16, tzinfo=tz)
+            for _ in range(20):
+                rows.append((start, start+dt.timedelta(minutes=10), "大井",
+                             [1,2,3], [.6,.3,.1], [.2,.7,.1], [2,1,3]))
+        before = repr(rows)
+        result = calibration_holdout(rows)
+        self.assertEqual(result["validation_start"], "2026-11-15")
+        self.assertEqual(result["training_races"], 280)
+        self.assertEqual(result["validation_races"], 120)
+        self.assertEqual(result["market_weight"], 1.)
+        self.assertLess(result["validation"]["candidate"]["log_loss"],
+                        result["validation"]["model"]["log_loss"])
+        self.assertFalse(result["production_changed"])
+        self.assertEqual(repr(rows), before)
+        # Changing only validation labels cannot change the chosen parameters.
+        changed = [r[:-1]+([1,2,3],) if r[0].day >= 15 else r for r in rows]
+        second = calibration_holdout(changed)
+        self.assertEqual((second["market_weight"], second["probability_power"]),
+                         (result["market_weight"], result["probability_power"]))
+        self.assertEqual(calibration_holdout(rows[:20])["status"], "insufficient_data")
 
     def test_market_benchmark_and_feature_coverage(self):
         r = {"id":"audit-test","venue":"大井","start_at":"2026-11-30T16:00:00+09:00",
