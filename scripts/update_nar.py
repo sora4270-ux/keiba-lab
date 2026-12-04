@@ -1116,11 +1116,30 @@ def update_data(races, now, previous, paybacks=None, odds_index=None, trio_index
         and isinstance(x.get("date"), str)
     }
     for race in races:
-        schedule_by_id[race["id"]] = {
+        # Official outcomes are independent of whether a pre-cutoff prediction exists.
+        # Preserve confirmed results when a later source snapshot omits ranks.
+        item = {**schedule_by_id.get(race["id"], {}),
             "id": race["id"], "date": race["date"], "venue": race["venue"],
             "race_no": race["race_no"], "name": race["name"],
             "start_at": race["start"].isoformat(timespec="minutes")
         }
+        orders = settled_orders(race["horses"]) if now >= race["start"] else []
+        if orders and len({tuple(x[:2]) for x in orders}) > 1:
+            if not all("trifecta" in official_payouts(paybacks or {}, race, x) for x in orders):
+                orders = []
+        if orders:
+            item["official_result"] = orders[0]
+            item["official_result_alternatives"] = orders if len(orders) > 1 else []
+            item["official_finish_order"] = sorted(
+                ({"no": h["no"], "name": h["name"], "rank": h["rank"]}
+                 for h in race["horses"] if h["rank"] and h["rank"] > 0),
+                key=lambda h: (h["rank"], h["no"]))
+            if len(orders) == 1:
+                item["official_payouts"] = {**item.get("official_payouts", {}),
+                    **official_payouts(paybacks or {}, race, orders[0])}
+            else:
+                item.pop("official_payouts", None)
+        schedule_by_id[race["id"]] = item
     oldest_date = (now.date() - dt.timedelta(days=35)).isoformat()
     calendar = sorted(
         (x for x in schedule_by_id.values() if x["date"] >= oldest_date),
@@ -1442,6 +1461,18 @@ def selftest():
     assert early_added == 0 and early["races"] == [] and len(early["drafts"]) == 1
     assert len(early["schedule"]) == 1 and early["schedule"][0]["date"] == "2026-11-02"
     assert early["schedule"][0]["start_at"] == "2026-11-02T15:40+09:00"
+    # A missed prediction must never hide an official result or enter ROI.
+    result_only = copy.deepcopy(races[0])
+    for horse in result_only["horses"]:
+        horse["rank"] = horse["no"]
+    late = result_only["start"] + dt.timedelta(minutes=10)
+    official, _, _, _ = update_data([result_only], late, {})
+    assert not official["races"] and not official["drafts"]
+    assert official["schedule"][0]["official_result"] == [1, 2, 3]
+    for horse in result_only["horses"]:
+        horse["rank"] = None
+    retained, _, _, _ = update_data([result_only], late, official)
+    assert retained["schedule"][0]["official_result"] == [1, 2, 3]
     preview = early["drafts"][0]
     assert preview["status"] == "draft" and "locked_at" not in preview
     assert preview["predicted_at"] == "2026-11-02T15:07:00+09:00"
@@ -1835,8 +1866,9 @@ def main():
     tables = load_zip_tables(source_bytes)
     races = parse_races(tables)
     if entry_source == "monthly_results_only":
+        earliest = (entry_observed_at.date() - dt.timedelta(days=2)).isoformat()
         races = [race for race in races
-                 if race["date"] == entry_observed_at.date().isoformat()
+                 if earliest <= race["date"] <= entry_observed_at.date().isoformat()
                  and race["start"] <= entry_observed_at
                  and settled_orders(race["horses"])]
     if not races:
@@ -1865,7 +1897,12 @@ def main():
                  if isinstance(row, dict) and "id" in row}
     missing = [race for race in races if race["id"] not in saved_ids and race["start"] <= observed]
     for target in sorted({race["date"] for race in missing}, reverse=True)[:2]:
-        base = monthly_features(target, vintage)["base"]
+        try:
+            base = monthly_features(target, vintage)["base"]
+        except Exception as exc:
+            # Historical feature recovery is optional; do not block official results.
+            print(f"NAR retrospective features unavailable: {type(exc).__name__}", file=sys.stderr)
+            base = {}
         for race in missing:
             if race["date"] == target:
                 race["reconstruction_features"] = {h["history_key"]: base[h["history_key"]]

@@ -2110,7 +2110,7 @@ function narRender(data,localCopy=false){
   $('quick-next-race').innerHTML='<div><strong>取得済みデータに本日のこれからのレースはありません</strong><small>開催日を切り替えると過去の予想・結果も確認できます。'+(localCopy?' 現在は保存データを表示中。':'')+'</small></div>';
  }
  const venue=updateVenueOptions($('nar-view-venue'),[...arr,...previews,...calendar],NAR_VENUES);
- const latestConfirmedDate=forecastResultRows(arr,'results').reduce((latest,r)=>r.date>latest&&r.date<=today?r.date:latest,'');
+ const latestConfirmedDate=[...forecastResultRows(arr,'results'),...calendar.filter(r=>Array.isArray(r.official_result)&&r.official_result.length===3)].reduce((latest,r)=>r.date>latest&&r.date<=today?r.date:latest,'');
  const date=updateRaceDateOptions($('nar-view-date'),[...arr,...previews,...calendar],latestConfirmedDate);
  const dateMatches=r=>date==='all'||r.date===date;
  const raceNumber=$('nar-view-number').value;
@@ -2226,9 +2226,9 @@ function narRender(data,localCopy=false){
  const evidenceByVenueDate=new Map();
  const reconstructed=pastUnpredicted.filter(r=>r._reconstruction);
  const backfillCount=reconstructed.filter(r=>r._reconstruction.status==='retrospective').length;
- const resultBackfill=reconstructed.filter(r=>Array.isArray(r._reconstruction.official_result));
+ const resultBackfill=pastUnpredicted.filter(r=>Array.isArray(r.official_result)&&r.official_result.length===3||Array.isArray(r._reconstruction?.official_result));
  const shown=mode==='results'?[...finished,...resultBackfill].sort((a,b)=>Date.parse(b.start_at)-Date.parse(a.start_at)).slice(0,60):[...front.slice(0,40),...pending.slice(0,10),...pastUnpredicted.sort((a,b)=>Date.parse(b.start_at)-Date.parse(a.start_at)).slice(0,40),...finished.slice(0,30)];
- $('nar-count').textContent=mode==='results'?'確定結果 '+finished.length+'R ／ 予想確定 '+viewed.length+'R':'開催情報 '+(viewed.length+viewedPreviews.length+unpredicted.length)+'R ／ 事前予想 '+viewedPreviews.length+'R ／ 確定予想 '+viewed.length+'R ／ 未予想 '+unpredicted.length+'R';
+ $('nar-count').textContent=mode==='results'?'確定結果 '+(finished.length+resultBackfill.length)+'R ／ 予想照合 '+finished.length+'R ／ 予想なし結果 '+resultBackfill.length+'R':'開催情報 '+(viewed.length+viewedPreviews.length+unpredicted.length)+'R ／ 事前予想 '+viewedPreviews.length+'R ／ 確定予想 '+viewed.length+'R ／ 未予想 '+unpredicted.length+'R';
  $('nar-count').textContent+=' ／ 事後補完 '+backfillCount+'R（成績集計外）';
  if(!shown.length){
   const historical=mode==='results'&&latestConfirmedDate;
@@ -2237,6 +2237,13 @@ function narRender(data,localCopy=false){
  renderBetCards($('nar-races'),shown.map(r=>{
   if(r._scheduleOnly){
    const reconstructed=r._reconstruction;
+   if(Array.isArray(r.official_result)&&r.official_result.length===3){
+    const orders=r.official_result_alternatives?.length?r.official_result_alternatives:[r.official_result];
+    const result=orders.map(order=>order.join(' → ')).join(' ／ ');
+    const labels={win:'単勝',quinella:'馬連',exacta:'馬単',trio:'三連複',trifecta:'三連単'};
+    const payouts=Object.entries(r.official_payouts||{}).filter(([key,value])=>labels[key]&&Number.isFinite(value)&&value>0).map(([key,value])=>esc(labels[key])+' '+esc(value.toLocaleString('ja-JP'))+'円').join(' ／ ');
+    return '<div class="nar-race nar-unpredicted"><div class="nar-race-head"><strong>'+esc(r.date+' '+r.venue+' '+r.race_no+'R')+'</strong><span class="pill">公式結果確定</span></div><p>公式着順：'+esc(result)+'</p>'+(payouts?'<p>公式払戻（100円あたり）：'+payouts+'</p>':'<p class="tiny muted">払戻未表示・未確認</p>')+'<p class="tiny muted">確定予想なし・的中率／回収率集計対象外</p></div>';
+   }
    if(reconstructed){
     const ranks=Array.isArray(reconstructed.ranking)?reconstructed.ranking:[];
     const result=Array.isArray(reconstructed.official_result)?esc(reconstructed.official_result.join(' → ')):'結果未確認';
