@@ -31,6 +31,20 @@ class FreshnessTest(unittest.TestCase):
     def test_recent_failure(self):
         self.check({"completed_at": "2026-11-21T08:00:00+00:00", "status": "failed"}, "last_refresh_failed")
 
+    def test_versioned_heartbeat_requires_valid_history_and_full_success(self):
+        full = {"schema_version": 1, "completed_at": NOW.isoformat(),
+                "last_success_at": NOW.isoformat(), "status": "success",
+                "history_status": "valid", "settlement_recovery": False,
+                "consecutive_failures": 0}
+        self.check(full, "healthy")
+        for status in ("empty", "invalid", None):
+            self.check({**full, "history_status": status}, "invalid_history")
+        self.check({**full, "settlement_recovery": True}, "partial_or_invalid_refresh")
+        self.check({**full, "consecutive_failures": 2}, "inconsistent_failure_count")
+        self.check({**full, "consecutive_failures": False}, "inconsistent_failure_count")
+        for stamp in ("2026-11-21T08:00:00+00:00", "2026-11-21T09:00:00", None):
+            self.check({**full, "last_success_at": stamp}, "inconsistent_success_timestamp")
+
     def test_future_timestamp(self):
         self.check({"completed_at": "2026-11-21T09:30:00+00:00", "status": "success"}, "future_timestamp")
 

@@ -29,6 +29,23 @@ def assess(path=DEFAULT, now=None, max_age_minutes=180):
         status = "stale"
     elif record.get("status") != "success":
         status = "last_refresh_failed"
+    elif record.get("schema_version") == 1:
+        # A recent heartbeat is not proof of a valid published history.
+        if record.get("history_status") != "valid":
+            status = "invalid_history"
+        elif record.get("settlement_recovery") is not False:
+            status = "partial_or_invalid_refresh"
+        elif type(record.get("consecutive_failures")) is not int or record["consecutive_failures"] != 0:
+            status = "inconsistent_failure_count"
+        else:
+            try:
+                last_success = dt.datetime.fromisoformat(record["last_success_at"])
+                if last_success.utcoffset() is None or last_success != completed:
+                    raise ValueError("success timestamp mismatch")
+            except (KeyError, TypeError, ValueError):
+                status = "inconsistent_success_timestamp"
+            else:
+                status = "healthy"
     else:
         status = "healthy"
     return {"status": status, "age_minutes": round(age, 1)}
