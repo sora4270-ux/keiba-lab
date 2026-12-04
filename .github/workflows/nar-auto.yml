@@ -37,10 +37,10 @@ on:
   schedule:
     # Start away from the top of the hour. Each scheduled runner polls repeatedly
     # so forecasts do not need a fresh GitHub schedule event for every poll.
-    # Hourly starts provide additional recovery opportunities if a scheduled
-    # event is delayed or dropped. Poll for just under an hour per runner.
+    # Half-hour starts reduce missed-schedule recovery time while keeping
+    # each polling window shorter than the trigger interval.
     # Keep a separate late result reconciliation before the date rolls over.
-    - cron: '7 0-13,21-23 * * *'
+    - cron: '7,37 0-13,21-23 * * *'
     - cron: '37 14 * * *'
   workflow_dispatch:
 permissions:
@@ -139,7 +139,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           attempts=1
           if [[ "$EVENT_NAME" == schedule && "$EVENT_SCHEDULE" != '37 14 * * *' ]]; then
-            attempts=12
+            attempts=6
           elif [[ "$EVENT_NAME" == workflow_dispatch || "$EVENT_NAME" == push ]]; then
             # Recover immediately, then cover the next 25 minutes during race hours.
             hour=$(TZ=Asia/Tokyo date +%H)
