@@ -36,13 +36,19 @@ on:
       - 'tests/nar_frozen_history_guard_test.py'
       - 'race-intel.js'
   schedule:
-    # One refresh per ten-minute schedule tick, offset from peak cron traffic.
-    # JST 06:07–22:57, plus separate late result reconciliation.
-    - cron: '7,17,27,37,47,57 0-13,21-23 * * *'
+    # Cron is a bootstrap/fallback, not the sole timer. Each active runner
+    # covers an hour and hands off to a successor via workflow_dispatch.
+    - cron: '7,37 0-13,21-23 * * *'
     - cron: '37 14 * * *'
   workflow_dispatch:
+    inputs:
+      continuous:
+        description: Continue 10-minute refreshes through the race-day window
+        type: boolean
+        default: true
 permissions:
   contents: write
+  actions: write
 concurrency:
   group: nar-forecasts
   cancel-in-progress: false
@@ -128,42 +134,38 @@ jobs:
           path: ${{ runner.temp }}/keiba-form-v2
           key: keiba-form-schema3-${{ steps.recent-form-date.outputs.snapshot }}
       - name: Refresh and save NAR forecasts and results
+        id: refresh
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
           EVENT_SCHEDULE: ${{ github.event.schedule }}
           EXTERNAL_RECOVERY: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[nar-recovery]') }}
+          CONTINUOUS: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.continuous) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[nar-recovery]')) }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          # Normal cron runs refresh once. An independently triggered recovery
-          # covers the following hour if GitHub's schedule event is absent.
+          # Continuous runs are bounded to six polls and the same JST day.
+          # The next run uses workflow_dispatch instead of relying on cron.
           attempts=1
-          if [[ "$EXTERNAL_RECOVERY" == true ]]; then
-            hour=$(TZ=Asia/Tokyo date +%H)
-            if ((10#$hour >= 6 && 10#$hour < 23)); then attempts=6; fi
-          fi
+          if [[ "$CONTINUOUS" == true ]]; then attempts=6; fi
+          run_day=$(TZ=Asia/Tokyo date +%F)
           had_failure=0
           for ((i=0; i<attempts; i++)); do
-            hour=$(TZ=Asia/Tokyo date +%H)
-            if [[ "$EVENT_NAME" == schedule ]]; then
-              if [[ "$EVENT_SCHEDULE" == '37 14 * * *' ]]; then
-                if ((10#$hour != 23)); then break; fi
-              elif ((10#$hour < 6 || 10#$hour >= 23)); then
-                break
-              fi
-            elif ((i > 0 && (10#$hour < 6 || 10#$hour >= 23))); then
-              break
+            clock=$(TZ=Asia/Tokyo date +%H%M)
+            if [[ "$CONTINUOUS" == true ]] &&
+               { [[ "$(TZ=Asia/Tokyo date +%F)" != "$run_day" ]] || ((10#$clock < 600 || 10#$clock >= 2340)); }; then
+              # A delayed final reconciliation still runs once.
+              if [[ "$EVENT_SCHEDULE" != '37 14 * * *' ]] || ((i > 0)); then break; fi
+            fi
+            # A queued run may have checked out an older data commit.
+            git pull --rebase
+            if [[ "$CONTINUOUS" == true && "$EXTERNAL_RECOVERY" != true && "$i" == 0 ]]; then
+              # Space the first poll from the last successful refresh, without
+              # treating a fresh result as a reason to terminate the chain.
+              pause=$(python -c 'import datetime as d,json; from pathlib import Path; p=Path("data/auto/nar_health.json"); r=json.loads(p.read_text()) if p.exists() else {}; t=r.get("last_success_at"); print(max(0,min(600,int(600-(d.datetime.now(d.timezone.utc)-d.datetime.fromisoformat(t)).total_seconds()))) if t and r.get("status")=="success" else 0)' || echo 0)
+              if ((pause > 0)); then sleep "$pause"; fi
             fi
             started=$SECONDS
-            # A queued schedule may have checked out an older data commit.
-            git pull --rebase
-            # Queued normal cron events need not duplicate a fresh successful poll.
-            if [[ "$EVENT_NAME" == schedule && "$EVENT_SCHEDULE" != '37 14 * * *' ]] &&
-               python scripts/check_nar_freshness.py --max-age-minutes 8; then
-              echo 'Fresh data already published; skipping duplicate scheduled refresh.'
-              break
-            fi
             echo "NAR history metadata before refresh:"
             python scripts/inspect_nar_history.py
             if ! python scripts/refresh_nar.py; then
@@ -193,3 +195,20 @@ jobs:
             fi
           done
           exit "$had_failure"
+      - name: Hand off to next bounded refresh window
+        if: ${{ !cancelled() && (steps.refresh.outcome == 'success' || steps.refresh.outcome == 'failure') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTINUOUS: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.continuous) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[nar-recovery]')) }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          clock=$(TZ=Asia/Tokyo date +%H%M)
+          if [[ "$CONTINUOUS" != true ]] || ((10#$clock < 600 || 10#$clock >= 2330)); then
+            echo 'Outside continuous handoff window; no successor requested.'
+            exit 0
+          fi
+          # workflow_dispatch is permitted for GITHUB_TOKEN. A successor waits
+          # on the existing concurrency group; it cannot overwrite this run.
+          gh workflow run nar-auto.yml --ref main -f continuous=true
+          echo 'Requested next refresh window via workflow_dispatch.'
