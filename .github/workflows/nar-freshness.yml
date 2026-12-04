@@ -1,7 +1,7 @@
 name: NAR freshness watchdog
 on:
   schedule:
-    - cron: '10,25,40,55 0-13,21-23 * * *'
+    - cron: '0,10,20,30,40,50 0-13,21-23 * * *'
   workflow_dispatch:
   push:
     branches: [main]
