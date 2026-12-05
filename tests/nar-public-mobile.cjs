@@ -12,6 +12,7 @@ const base='https://sora4270-ux.github.io/keiba-lab/';
   const res=await page.goto(base+'?mobile-check='+Date.now(),{waitUntil:'domcontentloaded',timeout:90000});
   assert.ok(res?.ok(),'public site HTTP success');
   const data=await dataPromise;
+  assert.ok(Array.isArray(data.races)&&Array.isArray(data.schedule),'public race and schedule arrays');
   // A rendered historical result must never be mistaken for a recovered live feed.
   const healthResponse=await page.request.get(base+'data/auto/nar_health.json?check='+Date.now(),{timeout:30000});
   assert.ok(healthResponse.ok(),'public health JSON HTTP success');
@@ -22,6 +23,9 @@ const base='https://sora4270-ux.github.io/keiba-lab/';
   const age=(now.getTime()-Date.parse(health.last_success_at))/60000;
   if(clock>=6*60+15&&clock<23*60+40){
     assert.equal(health.status,'success','latest public refresh must be successful');
+    assert.equal(health.history_status,'valid','published history integrity');
+    assert.equal(health.settlement_recovery,false,'partial recovery is not a healthy refresh');
+    assert.equal(health.consecutive_failures,0,'no consecutive refresh failures');
     assert.ok(Number.isFinite(age)&&age>=-5&&age<=15,'public data freshness: '+age.toFixed(1)+' minutes');
   }
   console.log(JSON.stringify({publicHealth:health.status,lastSuccessAt:health.last_success_at,ageMinutes:Math.round(age*10)/10}));
@@ -36,6 +40,14 @@ const base='https://sora4270-ux.github.io/keiba-lab/';
   const latest=dates.filter(d=>d<=today).at(-1);
   const completedSchedule=(data.schedule||[]).filter(r=>r.date===today&&Date.parse(r.start_at)<Date.now()-30*60000);
   const resultIds=new Set([...sealed,...resultOnly].map(r=>r.id));
+  const todaySchedule=(data.schedule||[]).filter(r=>r.date===today);
+  const todayResults=new Set([...sealed,...resultOnly].filter(r=>r.date===today).map(r=>r.id));
+  const overdue=todaySchedule.filter(r=>Date.parse(r.start_at)<Date.now()-60*60000&&!todayResults.has(r.id));
+  const overdueLabels=overdue.map(r=>r.venue+' '+r.race_no+'R');
+  // A missing official outcome is an investigation alert, not a fabricated result.
+  // Allow one hour for official publication or race delays; investigate cancellations separately.
+  console.log(JSON.stringify({todaySchedule:todaySchedule.length,todayResults:todayResults.size,overdueResults:overdueLabels}));
+  assert.deepEqual(overdueLabels,[],'official results unconfirmed more than 60 minutes after scheduled start; investigate official status');
   const outstanding=completedSchedule.filter(r=>!resultIds.has(r.id)).map(r=>r.venue+' '+r.race_no+'R');
   console.log(JSON.stringify({scheduledOver30Minutes:completedSchedule.length,unconfirmedResults:outstanding}));
   await page.locator('#nar-view-date').selectOption(latest===today?'today':latest);
@@ -43,6 +55,8 @@ const base='https://sora4270-ux.github.io/keiba-lab/';
   const only=resultOnly.filter(r=>r.date===latest).length;
   await page.waitForFunction(({count,only})=>document.querySelector('#nar-count')?.textContent.includes('確定結果 '+(count+only)+'R')&&document.querySelector('#nar-count')?.textContent.includes('予想なし結果 '+only+'R'),{count,only},{timeout:30000});
   assert.ok(await page.locator('#nar-races .nar-race').first().isVisible(),'result card visible');
+  const cards=page.locator('#nar-races .nar-race');
+  assert.equal(await cards.count(),count+only,'every confirmed race has exactly one rendered card');
   const result=await page.locator('#nar-races').innerText();
   assert.match(result,/結果確定|公式着順/);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+2),'no horizontal page overflow');
