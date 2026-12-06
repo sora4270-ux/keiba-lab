@@ -67,4 +67,42 @@ fetch('./data/auto/nar_forward_review.json',{cache:'no-store'}).then(r=>{
  forward.appendChild(wrap);
  const note=document.createElement('p');note.textContent='少数標本や複数比較による偶然の利益に注意。未予想・事後補完・観測不一致・取消/同着等は集計対象外。';forward.appendChild(note);
 }).catch(()=>{document.getElementById('forward-review-status').textContent='新規検証結果は未配信または確認できません。実資金運用への採用は行いません。';});
+
+/* Fail-closed daily eligibility summary; no purchase recommendations or automatic release. */
+function eligibilitySnapshot(a,h,r,f,now){
+ const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(now));
+ const fresh=t=>Number.isFinite(Date.parse(t))&&Date.parse(t)<=now&&now-Date.parse(t)<=15*60000;
+ const groups=a?.daily_audit?.by_date_venue;
+ if(a?.status!=='valid'||!Array.isArray(groups)||!fresh(a.source_updated_at)||h?.status!=='success'||!fresh(h.completed_at))return {state:'判定不能',reason:'監査データ未取得・更新遅延・取得異常',total:null,groups:[]};
+ const g=groups.filter(x=>x.date===today);
+ if(!g.length||g.some(x=>typeof x.venue!=='string'||!Number.isSafeInteger(x.scheduled)||x.scheduled<0||!Number.isSafeInteger(x.valid_prelock)||x.valid_prelock<0||x.valid_prelock>x.scheduled)||new Set(g.map(x=>x.venue)).size!==g.length)return {state:'判定不能',reason:'本日の開催データ未確認',total:null,groups:[]};
+ const reasons=[];
+ if(r?.real_money_allowed!==true||r?.status!=='approved')reasons.push('実資金運用未承認');
+ if(h.odds_status!=='complete'||a.odds_feed?.date!==today||!fresh(a.odds_feed?.checked_at)||a.refresh_diagnostics?.quote_coverage?.none!==0||a.refresh_diagnostics?.quote_coverage?.partial!==0)reasons.push('最新オッズの完全性未確認');
+ const candidates=Object.values(f?.candidates||{});
+ const passed=candidates.filter(x=>{const m=x?.metrics;return m&&Number.isFinite(m.roi_percent)&&m.roi_percent>100&&m.races>=100&&m.days>=10&&Array.isArray(m.daily_cluster_bootstrap_roi_95_percent)&&m.daily_cluster_bootstrap_roi_95_percent.length===2&&m.daily_cluster_bootstrap_roi_95_percent.every(Number.isFinite)&&m.daily_cluster_bootstrap_roi_95_percent[0]>100;}).length;
+ if(!passed)reasons.push('新規検証の収益基準未達');
+ reasons.push('個別レースの正式承認・出走状態・オッズ時刻の照合未実装');
+ return {state:'見送り',reason:reasons.join('／'),total:g.reduce((s,x)=>s+x.scheduled,0),groups:g.map(x=>({venue:x.venue,scheduled:x.scheduled,locked:x.valid_prelock})),passed,candidates:candidates.length,updated:a.source_updated_at};
+}
+const eligibility=document.createElement('section');
+eligibility.id='nar-daily-eligibility';
+eligibility.setAttribute('aria-label','本日の実資金運用判定');
+eligibility.innerHTML='<h3>本日の実資金運用判定</h3><p id="nar-eligibility-state" role="status" aria-live="polite">判定データ取得中。実資金投入不可。</p><div id="nar-eligibility-table" class="scroll"></div><p>検証基準（暫定）：同一条件100R・10日以上、回収率100%超、95%区間下限100%超。基準を通過しても自動承認しません。開催場別集計であり、個別買い目や購入額の提案ではありません。</p>';
+el.insertBefore(eligibility,el.querySelector('details'));
+let eligibilityBusy=false;
+async function refreshEligibility(){
+ if(eligibilityBusy)return;eligibilityBusy=true;
+ const status=document.getElementById('nar-eligibility-state'),table=document.getElementById('nar-eligibility-table');
+ try{
+  const load=async name=>{const res=await fetch('./data/auto/'+name,{cache:'no-store'});if(!res.ok)throw Error('取得失敗');return res.json();};
+  const [a,h,r,f]=await Promise.all(['nar_accuracy_audit.json','nar_health.json','nar_release.json','nar_forward_review.json'].map(load));
+  const x=eligibilitySnapshot(a,h,r,f,Date.now());
+  status.textContent=(x.total===null?'判定不能：実資金投入不可':'実資金投入不可：基準通過 0 / '+x.total+'R（本日の登録開催分）')+'。'+x.reason+(x.updated?'。監査更新 '+x.updated+'。新規検証の数値基準通過 '+x.passed+'/'+x.candidates+'条件':'');
+  table.innerHTML=x.total===null?'':'<table class="ledger-table"><thead><tr><th>開催場</th><th>登録R数</th><th>事前確定R数</th><th>判定</th></tr></thead><tbody>'+x.groups.map(g=>'<tr><td>'+esc(g.venue)+'</td><td>'+g.scheduled+'</td><td>'+g.locked+'</td><td>全R見送り</td></tr>').join('')+'</tbody></table>';
+ }catch(e){status.textContent='判定不能：データ取得失敗。実資金投入不可。';table.textContent='';}
+ finally{eligibilityBusy=false;}
+}
+refreshEligibility();setInterval(refreshEligibility,60000);
+
 })();
