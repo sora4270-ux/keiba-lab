@@ -38,11 +38,24 @@ const base='https://sora4270-ux.github.io/keiba-lab/';
   assert.ok(dates.length,'live feed contains verified results');
   const today=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Tokyo'});
   const latest=dates.filter(d=>d<=today).at(-1);
-  const completedSchedule=(data.schedule||[]).filter(r=>r.date===today&&Date.parse(r.start_at)<Date.now()-30*60000);
+  // Only explicit, date-scoped organizer announcements can exempt a race.
+  const registry=JSON.parse(require('node:fs').readFileSync(require('node:path').join(__dirname,'../data/auto/nar_official_cancellations.json'),'utf8'));
+  assert.equal(registry.schema_version,1);
+  const cancellationKeys=new Set();
+  for(const event of registry.cancellations){
+    assert.ok(/^https:\/\/(www\.keiba\.or\.jp|www\.sagakeiba\.net|www\.keiba\.go\.jp)\//.test(event.source),'official cancellation evidence');
+    for(const n of event.race_numbers) cancellationKeys.add(event.date+'|'+event.venue+'|'+n);
+  }
+  const cancelled=r=>cancellationKeys.has(r.date+'|'+r.venue+'|'+Number(r.race_no));
+  const cancelledToday=data.schedule.filter(r=>r.date===today&&cancelled(r));
+  const conflicts=[...sealed,...resultOnly].filter(cancelled);
+  assert.deepEqual(conflicts.map(r=>r.id),[],'official cancellation conflicts with published result');
+  console.log(JSON.stringify({officialCancelled:cancelledToday.map(r=>r.venue+' '+r.race_no+'R')}));
+  const completedSchedule=(data.schedule||[]).filter(r=>r.date===today&&!cancelled(r)&&Date.parse(r.start_at)<Date.now()-30*60000);
   const resultIds=new Set([...sealed,...resultOnly].map(r=>r.id));
   const todaySchedule=(data.schedule||[]).filter(r=>r.date===today);
   const todayResults=new Set([...sealed,...resultOnly].filter(r=>r.date===today).map(r=>r.id));
-  const overdue=todaySchedule.filter(r=>Date.parse(r.start_at)<Date.now()-60*60000&&!todayResults.has(r.id));
+  const overdue=todaySchedule.filter(r=>!cancelled(r)&&Date.parse(r.start_at)<Date.now()-60*60000&&!todayResults.has(r.id));
   const overdueLabels=overdue.map(r=>r.venue+' '+r.race_no+'R');
   // A missing official outcome is an investigation alert, not a fabricated result.
   // Allow one hour for official publication or race delays; investigate cancellations separately.
