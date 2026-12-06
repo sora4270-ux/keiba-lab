@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "cancellations": [
+    {
+      "date": "2026-12-06",
+      "venue": "高知",
+      "race_numbers": [
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12
+      ],
+      "reason": "落雷・降雨",
+      "source": "https://www.keiba.or.jp/?p=132355"
+    },
+    {
+      "date": "2026-12-06",
+      "venue": "佐賀",
+      "race_numbers": [
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "reason": "天候不良",
+      "source": "https://www.sagakeiba.net/news/2026/12/06/771845/"
+    }
+  ]
+}
