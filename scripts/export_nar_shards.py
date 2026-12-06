@@ -8,6 +8,13 @@ root = Path("data/auto")
 source = root / "nar_predictions.json"
 data = json.loads(source.read_text(encoding="utf-8"))
 out = root / "nar_shards"
+registry_path = root / "nar_official_cancellations.json"
+registry = json.loads(registry_path.read_text(encoding="utf-8")) if registry_path.exists() else {"schema_version":1,"cancellations":[]}
+assert registry["schema_version"] == 1
+cancelled = {(x["date"], x["venue"], int(n)) for x in registry["cancellations"] for n in x["race_numbers"]}
+def is_cancelled(row):
+    return (row.get("date"), row.get("venue"), int(row.get("race_no") or 0)) in cancelled
+
 groups = defaultdict(list)
 for row in data["races"]:
     date = row["date"]
@@ -35,7 +42,7 @@ for date, rows in sorted(groups.items()):
     def note_value(row, reason):
         for scope in ("all", row.get("venue", "unknown")):
             counts = value_coverage.setdefault(scope, {"saved_races": 0, "settled_with_tickets": 0,
-                "no_saved_tickets": 0, "unsettled_or_invalid_payout": 0})
+                "no_saved_tickets": 0, "unsettled_or_invalid_payout": 0, "official_cancelled": 0})
             counts["saved_races"] += 1
             counts[reason] += 1
     def add(mode, tickets, row):
@@ -67,6 +74,10 @@ for date, rows in sorted(groups.items()):
             s["returns"] += returned
         return True
     for row in rows:
+        if is_cancelled(row):
+            assert not row.get("result"), "Official cancellation conflicts with archived result: " + row["id"]
+            note_value(row, "official_cancelled")
+            continue
         add("baseline",row.get("trio_tickets"),row)
         add("box",row.get("trio_box_tickets"),row)
         value_tickets = (row.get("trio_value") or {}).get("tickets")
@@ -96,13 +107,15 @@ for date, rows in sorted(groups.items()):
             s["net"]=s["returns"]-s["stake"]
     for scope, counts in value_coverage.items():
         assert counts["saved_races"] == sum(counts[k] for k in (
-            "settled_with_tickets", "no_saved_tickets", "unsettled_or_invalid_payout"))
+            "settled_with_tickets", "no_saved_tickets", "unsettled_or_invalid_payout", "official_cancelled"))
         assert counts["settled_with_tickets"] == stats.get(scope, {}).get("saved_value", {}).get("races", 0)
     (out/date/"report.json").write_text(json.dumps({"date":date,"saved_races":len(rows),"hypothetical":True,
         "balance_is_retrospective":True,"longshot_is_retrospective":True,
         "refunds_not_independently_verified":True,
         "saved_value_is_experimental":True,
         "saved_value_coverage":value_coverage,
+        "official_cancelled_count":sum(is_cancelled(row) for row in rows),
+        "official_cancellation_evidence":[x for x in registry["cancellations"] if x["date"]==date],
         "stats":stats},ensure_ascii=False),encoding="utf-8")
 
 # Diagnostic calibration only; never alter archived forecasts or purchase decisions.
