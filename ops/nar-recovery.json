@@ -1,4 +1,4 @@
 {
-  "requested_at": "2026-12-10T06:35:51+09:00",
-  "reason": "2026-12-10 06:35 JST independent monitor detected stale NAR health: last_success_at 2026-12-09T14:35:04Z (2026-12-09 23:35:04 JST), over 7 hours old; status=success but freshness exceeded 15 minutes, and the latest 100 repository Actions runs contained no active queued/in_progress/waiting/requested/pending NAR every-race forecast and verification run. Latest NAR run was completed successfully at 2026-12-09T14:45:04Z; no current-day report exists."
+  "requested_at": "2026-12-11T06:35:50+09:00",
+  "reason": "2026-12-11 06:35 JST independent monitor detected stale NAR health: last_success_at 2026-12-10T14:38:49Z (2026-12-10 23:38:49 JST), over 6 hours old (far beyond 15-minute threshold); status=success but no freshness. Latest NAR workflow run in the available Actions run listing was completed successfully at 2026-12-10T15:57:58Z; no active queued/in_progress/waiting/requested/pending NAR run was found. Current-day 2026-12-11 report.json is missing (404)."
 }
