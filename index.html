@@ -85,6 +85,10 @@
     @media(max-width:760px){.continuity{align-items:stretch}.continuity .controls{width:100%}.continuity .controls .btn{flex:1}}
   
     #nar-automated{border-top:4px solid #10a477}
+    #nar-strategy-validation .metric-card{background:#f8fafc}
+    #nar-strategy-validation .metric-card strong{font-size:20px}
+    #nar-strategy-validation .metric-card .roi-detail{line-height:1.8}
+
     .nar-race{border:1px solid var(--line);border-radius:12px;padding:14px;margin:10px 0;background:#fff}
     .nar-race-head{display:flex;justify-content:space-between;flex-wrap:wrap;align-items:center;gap:6px}
     .nar-race-head strong{font-size:15px}
@@ -301,6 +305,13 @@
     <div id="nar-roi-total" class="roi-overview" aria-label="地方競馬の参考回収率と収支"></div><div id="nar-purchase-total" class="stake-banner"></div>
     <div id="nar-roi-types" class="metric-stack roi-grid" aria-label="地方競馬の券種別参考回収率"></div>
     <p id="nar-roi-footnote" class="roi-hint"></p>
+    <section id="nar-strategy-validation" class="panel" style="margin-top:16px" aria-labelledby="nar-strategy-validation-title">
+      <div class="hrow"><h3 id="nar-strategy-validation-title" style="margin:0">期待値検証・大穴検証</h3><span id="nar-strategy-validation-date" class="pill gray">当日レポート読込中</span></div>
+      <p class="roi-hint">日次検証レポートの保存済み集計を表示します。期待値方式は実験的な事前保存候補、大穴方式は事後再現です。事後再現を発走前の予想実績として扱いません。</p>
+      <div id="nar-strategy-validation-cards" class="metric-stack roi-grid" aria-live="polite"><div class="empty">検証データを読み込んでいます...</div></div>
+      <p id="nar-strategy-validation-note" class="roi-hint">払戻の独立照合状況を確認しています。</p>
+      <details><summary>集計の定義</summary><p class="roi-hint">的中率＝的中レース数÷対象レース数。回収率＝仮想払戻÷仮想購入額×100。収支＝仮想払戻−仮想購入額。未確定・払戻欠測は負けとして計上せず、レポートの対象件数に従います。実際の購入履歴・利益を示すものではありません。</p></details>
+    </section>
     <div class="hrow" style="margin-top:22px"><h3 style="margin:0">ワイド・信頼度別5頭BOX（各100円）</h3></div>
     <p class="roi-hint">信頼度Sは予想1～5位、A・B・Cは2～6位の全10組を各100円で仮想購入。6位または信頼度が欠ける場合は見送り。公式ワイド払戻が3組（同着時は該当全組）確認できたレースだけ集計します。従来の5券種合計に加えない独立した比較成績です。</p>
     <div id="nar-wide-roi" class="roi-overview" aria-label="ワイド信頼度別BOXの参考収支・回収率"></div>
@@ -2824,6 +2835,37 @@ if('serviceWorker' in navigator && (location.protocol==='https:'||['localhost','
 </script>
 <script src="./risk-control.js?v=1"></script>
 <script src="./release-panel.js?v=2"></script>
+
+<script>
+(()=>{'use strict';
+ const el=id=>document.getElementById(id);
+ const fmt=n=>Number(n||0).toLocaleString('ja-JP');
+ const pct=n=>Number.isFinite(Number(n))?Number(n).toFixed(2)+'%':'—';
+ const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo'}).format(new Date());
+ const render=(label,x,kind)=>'<article class="metric-card"><small>'+label+'</small><b>'+pct(x.roi)+'</b><div class="roi-detail">対象 '+fmt(x.races)+'レース ／ 的中 '+fmt(x.hits)+'レース（'+pct(x.hit_rate)+'）<br>仮想購入 '+fmt(x.stake)+'円 ／ 仮想払戻 '+fmt(x.returns)+'円<br>仮想収支 '+(Number(x.net)>=0?'+':'')+fmt(x.net)+'円<br><span class="muted">'+kind+'</span></div></article>';
+ async function load(){
+  const date=today(); el('nar-strategy-validation-date').textContent=date+' 集計';
+  try{
+   const res=await fetch('./data/auto/nar_shards/'+date+'/report.json',{cache:'no-store'});
+   if(!res.ok) throw new Error('HTTP '+res.status);
+   const report=await res.json(), all=report.stats?.all||{};
+   const ev=all.saved_value, hole=all.longshot_replay, baseline=all.baseline, balance=all.balance_replay;
+   if(!ev||!hole) throw new Error('期待値・大穴の集計項目がありません');
+   el('nar-strategy-validation-cards').innerHTML=
+    render('期待値方式（実験的・事前保存）',ev,'保存済み候補を使用')+
+    render('大穴方式（事後再現）',hole,'結果判明後の再現。予想実績とは別枠')+
+    (baseline?render('基準方式（事前保存）',baseline,'比較用ベースライン'):'')+
+    (balance?render('バランス方式（事後再現）',balance,'結果判明後の再現。予想実績とは別枠'):'');
+   const coverage=report.saved_value_coverage?.all||{};
+   el('nar-strategy-validation-note').textContent='対象日 '+date+' ／ 保存レース '+fmt(coverage.saved_races)+' ／ 買い目付き確定対象 '+fmt(coverage.settled_with_tickets)+' ／ 予想なし '+fmt(coverage.no_saved_tickets)+' ／ 未確定・払戻無効 '+fmt(coverage.unsettled_or_invalid_payout)+'。'+(report.refunds_not_independently_verified?'公式払戻の独立照合は未完了。':'払戻照合フラグを確認済み。')+' 仮想集計であり実購入実績ではありません。';
+  }catch(e){
+   el('nar-strategy-validation-cards').innerHTML='<div class="empty">当日検証データを表示できません：'+String(e.message||e)+'</div>';
+   el('nar-strategy-validation-note').textContent='レポート未取得時に過去データや推定値で穴埋めしません。取得先：data/auto/nar_shards/'+date+'/report.json';
+  }
+ }
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',load,{once:true});else load();
+})();
+</script>
 </body>
 </html>
 
