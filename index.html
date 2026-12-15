@@ -2856,7 +2856,7 @@ if('serviceWorker' in navigator && (location.protocol==='https:'||['localhost','
     render('大穴方式（事後再現）',hole,'結果判明後の再現。予想実績とは別枠')+
     (baseline?render('基準方式（事前保存）',baseline,'比較用ベースライン'):'')+
     (balance?render('バランス方式（事後再現）',balance,'結果判明後の再現。予想実績とは別枠'):'');
-   const coverage=report.coverage?.all||{};
+   const coverage=report.saved_value_coverage?.all||{};
    el('nar-strategy-validation-note').textContent='対象日 '+date+' ／ 保存レース '+fmt(coverage.saved_races)+' ／ 買い目付き確定対象 '+fmt(coverage.settled_with_tickets)+' ／ 予想なし '+fmt(coverage.no_saved_tickets)+' ／ 未確定・払戻無効 '+fmt(coverage.unsettled_or_invalid_payout)+'。'+(report.refunds_not_independently_verified?'公式払戻の独立照合は未完了。':'払戻照合フラグを確認済み。')+' 仮想集計であり実購入実績ではありません。';
   }catch(e){
    el('nar-strategy-validation-cards').innerHTML='<div class="empty">当日検証データを表示できません：'+String(e.message||e)+'</div>';
