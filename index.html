@@ -466,7 +466,7 @@
    <div id="results" class="results" aria-live="polite">
     <div class="panel">
      <div class="hrow"><h2>予想と買い目</h2><div class="forecast-status"><span id="manual-confidence"></span><button type="button" class="btn sm primary" id="record-from-predict">予想を保存</button></div></div>
-     <p id="result-race" class="intro tiny"></p><div id="manual-top"></div><div id="manual-bets"></div><div id="manual-simulation"></div>
+     <p id="result-race" class="intro tiny"></p><div id="manual-top"></div><div id="manual-value-audit"></div><div id="manual-bets"></div><div id="manual-simulation"></div>
      <details class="forecast-details"><summary>全頭の勝率・オッズ・予算設定</summary>
       <div class="controls"><button type="button" class="btn sm" id="export-ranking">順位CSV</button><button type="button" class="btn sm" id="export-tickets">三連単CSV</button><button type="button" class="btn sm" id="go-train">過去レースから学習</button></div>
       <p id="manual-model-status" class="tiny muted"></p>
@@ -567,6 +567,7 @@
  </tr></thead><tbody data-sim-stats></tbody></table></div>
 </dialog>
 <script src="./race-intel.js?v=5.0.1"></script>
+<script src="./value-audit.js?v=1"></script>
 <script src="./race-simulator.js?v=1"></script>
 <script>
 (()=>{'use strict';
@@ -677,6 +678,7 @@ function renderResults(r){
  $('manual-model-status').textContent=modelStatus+(demo?'':' ／ 締切 '+forecastCutoffLabel(manualStartAt()));
  $('rank-prob-label').textContent=r.marketMode?'市場支持率':'推定勝率';
  $('manual-top').innerHTML=forecastPicksHtml(rows,h=>'単勝 '+fmt(h.odds)+'倍');
+ $('manual-value-audit').innerHTML=window.KeibaValueAudit?.html(window.KeibaValueAudit.audit(rows.map(h=>({no:h.no,name:h.name,p:h.win_probability,odds:h.odds})),{marketMode:r.marketMode}))||'';
  $('manual-bets').innerHTML=compactBetsHtml(rows,rows,r.trio,tickets,r.race);
  $('manual-race-overview').innerHTML=raceInsightHtml({ranking:rows,market:{horses:r.horseList}},'input');
  $('manual-simulation').innerHTML=simulationButton(r.race,rows,demo?'架空サンプル':'入力した予想データを使った試算');
