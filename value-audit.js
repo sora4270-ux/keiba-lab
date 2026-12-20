@@ -1,6 +1,6 @@
 'use strict';
 (function(root){
-  function finite(value){const n=Number(value);return Number.isFinite(n)?n:null;}
+  function finite(value){if(value===null||value===undefined||value==='')return null;const n=Number(value);return Number.isFinite(n)?n:null;}
   function audit(rows, options={}){
     if(!Array.isArray(rows)||rows.length<3) return {status:'insufficient',rows:[],candidates:[]};
     const horses=rows.map(row=>({no:Number(row.no),name:String(row.name||''),p:finite(row.p??row.win_probability),odds:finite(row.odds)}));
