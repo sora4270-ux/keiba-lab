@@ -16,7 +16,7 @@ const base='https://sora4270-ux.github.io/keiba-lab/';
   assert.ok(feedResponse.ok(),'public predictions JSON HTTP '+feedResponse.status()+' at '+feedResponse.url());
   const data=await feedResponse.json();
   assert.ok(Array.isArray(data.races)&&Array.isArray(data.schedule),'public race and schedule arrays');
-  // A rendered historical result must never be mistaken for a recovered live feed.
+  // A rendered historical result must never be mistaken for a recovered live feed. The mobile smoke check also guards the current published payload-size limit.
   const healthResponse=await page.request.get(base+'data/auto/nar_health.json?check='+Date.now(),{timeout:30000});
   assert.ok(healthResponse.ok(),'public health JSON HTTP success');
   const health=await healthResponse.json();
