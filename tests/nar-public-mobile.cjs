@@ -12,8 +12,8 @@ const base='https://sora4270-ux.github.io/keiba-lab/';
   assert.ok(res?.ok(),'public site HTTP success');
   // Read the feed through Playwright's APIRequestContext, not CDP response.json().
   // WebKit can evict a large response body from the inspector cache before response.json() reads it.
-  const feedResponse=await page.request.get(base+'nar_predictions.json?mobile-check='+Date.now(),{timeout:90000});
-  assert.ok(feedResponse.ok(),'public predictions JSON HTTP success');
+  const feedResponse=await page.request.get(base+'data/auto/nar_predictions.json?mobile-check='+Date.now(),{timeout:90000});
+  assert.ok(feedResponse.ok(),'public predictions JSON HTTP '+feedResponse.status()+' at '+feedResponse.url());
   const data=await feedResponse.json();
   assert.ok(Array.isArray(data.races)&&Array.isArray(data.schedule),'public race and schedule arrays');
   // A rendered historical result must never be mistaken for a recovered live feed.
