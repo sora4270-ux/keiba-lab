@@ -8,10 +8,13 @@ const base='https://sora4270-ux.github.io/keiba-lab/';
   const page=await browser.newPage({...devices['iPhone 13'],serviceWorkers:'block'});
   const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
-  const dataPromise=page.waitForResponse(r=>r.url().includes('/nar_predictions.json?')&&r.ok(),{timeout:90000}).then(r=>r.json());
   const res=await page.goto(base+'?mobile-check='+Date.now(),{waitUntil:'domcontentloaded',timeout:90000});
   assert.ok(res?.ok(),'public site HTTP success');
-  const data=await dataPromise;
+  // Read the feed through Playwright's APIRequestContext, not CDP response.json().
+  // WebKit can evict a large response body from the inspector cache before response.json() reads it.
+  const feedResponse=await page.request.get(base+'nar_predictions.json?mobile-check='+Date.now(),{timeout:90000});
+  assert.ok(feedResponse.ok(),'public predictions JSON HTTP success');
+  const data=await feedResponse.json();
   assert.ok(Array.isArray(data.races)&&Array.isArray(data.schedule),'public race and schedule arrays');
   // A rendered historical result must never be mistaken for a recovered live feed.
   const healthResponse=await page.request.get(base+'data/auto/nar_health.json?check='+Date.now(),{timeout:30000});
