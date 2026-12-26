@@ -2369,7 +2369,7 @@ async function narFetchPayload(url,minimumStamp=NaN){
   const res=await fetch(url+'?v='+Date.now(),{cache:'no-store',credentials:'omit',signal:controller.signal});
   if(!res.ok)throw Error('HTTP '+res.status);
   const body=await res.text();
-  if(body.length>32*1024*1024)throw Error('自動予想データが32MiBを超えています');
+  if(body.length>64*1024*1024)throw Error('自動予想データが64MiBを超えています');
   const data=JSON.parse(body);
   if(data?.schema_version!==1||!Array.isArray(data.races)||!data.summary)throw Error('データの形式が不正です');
   if(Number.isFinite(minimumStamp)&&(!Number.isFinite(Date.parse(data.updated_at))||Date.parse(data.updated_at)<minimumStamp))throw Error('取得データが現在の表示より古いです');
