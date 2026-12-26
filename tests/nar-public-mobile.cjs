@@ -32,7 +32,9 @@ const base='https://sora4270-ux.github.io/keiba-lab/';
     assert.ok(Number.isFinite(age)&&age>=-5&&age<=15,'public data freshness: '+age.toFixed(1)+' minutes');
   }
   console.log(JSON.stringify({publicHealth:health.status,lastSuccessAt:health.last_success_at,ageMinutes:Math.round(age*10)/10}));
-  await page.waitForFunction(()=>document.querySelector('#nar-count')?.textContent.includes('開催情報'),null,{timeout:90000});
+  await page.waitForFunction(()=>{const count=document.querySelector('#nar-count')?.textContent.trim()||'';const status=document.querySelector('#nar-status')?.textContent||'';return count.length>0||status.includes('まだ自動予想データを取得できません');},null,{timeout:45000});
+  const initialCount=await page.locator('#nar-count').innerText();
+  assert.ok(initialCount.includes('開催情報'),'NAR app did not render prediction mode; count="'+initialCount+'" status="'+await page.locator('#nar-status').innerText()+'" pageErrors='+JSON.stringify(errors));
   await page.locator('.mobile-dock [data-jump="nar"][data-display="results"]').click();
   const sealed=data.races.filter(r=>Array.isArray(r.result)&&r.result.length===3);
   const ids=new Set(data.races.map(r=>r.id));
